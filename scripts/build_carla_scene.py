@@ -10,9 +10,11 @@ from mathutils import Vector
 OBJ_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_building.obj"
 TEX_DIR = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\textures"
 SEM_OBJECTS_JSON = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\semantic\semantic_objects.json"
+FEATURES_JSON = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\config\session1_features.json"
 TRAJ_CSV = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\trajectory_leveled.csv"
 BLEND_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_carla.blend"
 FBX_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_carla.fbx"
+TMP_SHOWCASE_DIR = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\tmp_renders"
 RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_corridor_render.png"
 FIRE_RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_fire_door_render.png"
 GLASS_RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_glass_doors_render.png"
@@ -116,13 +118,18 @@ def min_traj_dist_xy(traj_xy, px, py):
     return float(d.min())
 
 
-def populate_semantic_furniture(scene):
+def populate_semantic_doors(scene, door_mat, chrome_mat):
     if not os.path.exists(SEM_OBJECTS_JSON):
-        print(f"Skipping semantic furniture ({SEM_OBJECTS_JSON} not found).")
+        print(f"Skipping semantic doors ({SEM_OBJECTS_JSON} not found).")
         return
 
     with open(SEM_OBJECTS_JSON, "r", encoding="utf-8") as f:
         sem_objs = json.load(f)
+
+    fire_zones = []
+    if os.path.exists(FEATURES_JSON):
+        with open(FEATURES_JSON, "r", encoding="utf-8") as f:
+            fire_zones = json.load(f).get("wood_fire_door_zones", [])
 
     traj_xy = np.empty((0, 2), dtype=np.float64)
     if os.path.exists(TRAJ_CSV):
@@ -133,109 +140,66 @@ def populate_semantic_furniture(scene):
         if pts:
             traj_xy = np.array(pts, dtype=np.float64)
 
-    coll = bpy.data.collections.new("SemanticFurniture")
+    coll = bpy.data.collections.new("SemanticDoors")
     scene.collection.children.link(coll)
 
-    bench_body_mat = make_simple_mat("Bench_Body_Mat", (0.76, 0.78, 0.80, 1.0), roughness=0.45)
-    bench_top_mat = make_simple_mat("Bench_Top_Mat", (0.14, 0.15, 0.17, 1.0), roughness=0.30)
-    chrome_mat = make_simple_mat("Chrome_Mat", (0.85, 0.87, 0.90, 1.0), roughness=0.15, metallic=0.95)
-    stool_seat_mat = make_simple_mat("Stool_Seat_Mat", (0.58, 0.42, 0.32, 1.0), roughness=0.55)
-
-    bench_count = 0
-    stool_count = 0
-
+    placed = 0
     for obj in sem_objs:
-        cname = obj.get("class_name")
-        bmin = obj["min"]
-        bmax = obj["max"]
-        center = obj["center"]
-        size = obj["size"]
-        if bmin[2] > 1.5:
+        if obj.get("class_name") != "door":
+            continue
+        cx, cy = obj["center"][0], obj["center"][1]
+        dx, dy = obj["size"][0], obj["size"][1]
+
+        # Skip doors already modeled in wood_fire_door_zones (e.g. D007, D008, D010)
+        in_fire = any(
+            (fz["xmin"] - 0.5) <= cx <= (fz["xmax"] + 0.5) and (fz["ymin"] - 0.5) <= cy <= (fz["ymax"] + 0.5)
+            for fz in fire_zones
+        )
+        if in_fire:
             continue
 
-        if cname == "table" and size[0] >= 0.35 and size[1] >= 0.35:
-            cx, cy = center[0], center[1]
-            if min_traj_dist_xy(traj_xy, cx, cy) < 0.45:
-                continue
-            bench_count += 1
-            dx = max(0.55, bmax[0] - bmin[0])
-            dy = max(0.55, bmax[1] - bmin[1])
+        # Skip any door directly blocking the recorded QCar2 trajectory (e.g. open lab entrance D011)
+        if min_traj_dist_xy(traj_xy, cx, cy) < 0.65:
+            continue
 
-            # 1. Dark plinth (0.00 -> 0.12 m)
-            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(cx, cy, 0.06))
-            plinth = bpy.context.active_object
-            plinth.name = f"Bench_{bench_count:02d}_Plinth"
-            plinth.scale = (max(0.3, dx - 0.04), max(0.3, dy - 0.04), 0.12)
-            bpy.ops.object.transform_apply(scale=True)
-            plinth.data.materials.append(bench_top_mat)
-            link_to_collection(plinth, coll)
+        placed += 1
+        inst = obj["instance"]
+        along_x = dx >= dy
+        door_w = max(0.95, dx if along_x else dy)
+        thin_size = dy if along_x else dx
+        leaf_depth = max(0.58, thin_size + 0.22)
+        frame_depth = max(0.54, thin_size + 0.18)
+        sx_leaf = door_w if along_x else leaf_depth
+        sy_leaf = leaf_depth if along_x else door_w
+        sx_frame = (door_w + 0.10) if along_x else frame_depth
+        sy_frame = frame_depth if along_x else (door_w + 0.10)
 
-            # 2. Light gray cabinet body (0.12 -> 0.86 m)
-            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(cx, cy, 0.49))
-            body = bpy.context.active_object
-            body.name = f"Bench_{bench_count:02d}_Body"
-            body.scale = (dx, dy, 0.74)
-            bpy.ops.object.transform_apply(scale=True)
-            body.data.materials.append(bench_body_mat)
-            link_to_collection(body, coll)
+        # Dark espresso wood door leaf (Z = 0.00 -> 2.15 m)
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(cx, cy, 1.075))
+        leaf = bpy.context.active_object
+        leaf.name = f"Sem_{inst}_Leaf"
+        leaf.scale = (sx_leaf, sy_leaf, 2.15)
+        bpy.ops.object.transform_apply(scale=True)
+        leaf.data.materials.append(door_mat)
+        link_to_collection(leaf, coll)
 
-            # 3. Dark charcoal countertop (0.86 -> 0.92 m, +0.03m overhang)
-            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(cx, cy, 0.89))
-            top = bpy.context.active_object
-            top.name = f"Bench_{bench_count:02d}_Top"
-            top.scale = (dx + 0.06, dy + 0.06, 0.06)
-            bpy.ops.object.transform_apply(scale=True)
-            top.data.materials.append(bench_top_mat)
-            link_to_collection(top, coll)
+        # Brushed steel outer door frame (Z = 0.00 -> 2.22 m)
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(cx, cy, 1.11))
+        frame = bpy.context.active_object
+        frame.name = f"Sem_{inst}_Frame"
+        frame.scale = (sx_frame, sy_frame, 2.22)
+        bpy.ops.object.transform_apply(scale=True)
+        frame.data.materials.append(chrome_mat)
+        link_to_collection(frame, coll)
 
-        elif cname == "chair":
-            dx, dy = size[0], size[1]
-            positions = []
-            if max(dx, dy) <= 1.2:
-                positions.append((center[0], center[1]))
-            else:
-                long_x = dx >= dy
-                span = dx if long_x else dy
-                n_stools = max(2, int(round(span / 1.0)))
-                for idx in range(n_stools):
-                    frac = (idx + 0.5) / n_stools
-                    sx = bmin[0] + frac * dx if long_x else center[0]
-                    sy = center[1] if long_x else bmin[1] + frac * dy
-                    positions.append((sx, sy))
-
-            for sx, sy in positions:
-                if min_traj_dist_xy(traj_xy, sx, sy) < 0.50:
-                    continue
-                stool_count += 1
-
-                # Chrome base ring (Z = 0.04 -> 0.12)
-                bpy.ops.mesh.primitive_cylinder_add(vertices=20, radius=0.22, depth=0.08, location=(sx, sy, 0.08))
-                base = bpy.context.active_object
-                base.name = f"Stool_{stool_count:02d}_Base"
-                base.data.materials.append(chrome_mat)
-                link_to_collection(base, coll)
-
-                # Chrome gas-lift post (Z = 0.12 -> 0.56)
-                bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.03, depth=0.44, location=(sx, sy, 0.34))
-                post = bpy.context.active_object
-                post.name = f"Stool_{stool_count:02d}_Post"
-                post.data.materials.append(chrome_mat)
-                link_to_collection(post, coll)
-
-                # Round padded cushion seat (radius 0.19, Z = 0.56 -> 0.62)
-                bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.19, depth=0.06, location=(sx, sy, 0.59))
-                seat = bpy.context.active_object
-                seat.name = f"Stool_{stool_count:02d}_Seat"
-                seat.data.materials.append(stool_seat_mat)
-                link_to_collection(seat, coll)
-
-    print(f"Populated SemanticFurniture: {bench_count} lab benches, {stool_count} rolling stools.")
+    print(f"Populated SemanticDoors: {placed} AI-detected architectural doors + frames.")
 
 
 def main():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     parser = argparse.ArgumentParser()
     parser.add_argument("--lab-only", action="store_true", help="Only render LabSemanticCam (plus save blend & fbx)")
+    parser.add_argument("--doors-showcase", action="store_true", help="Render 4 door views at 960x540 for 2x2 showcase")
     args = parser.parse_args(argv)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -301,19 +265,10 @@ def main():
     ceiling.data.materials.clear()
     ceiling.data.materials.append(ceiling_mat)
 
+    # Ensure Door_Wood_Mat always exists (even if only SemanticDoors uses it)
+    door_mat = make_simple_mat("Door_Wood_Mat", (0.14, 0.10, 0.08, 1.0), roughness=0.38)
+    chrome_mat = make_simple_mat("Chrome_Mat", (0.85, 0.87, 0.90, 1.0), roughness=0.15, metallic=0.95)
     if doors:
-        door_mat = bpy.data.materials.new(name="Door_Wood_Mat")
-        door_mat.use_nodes = True
-        d_nodes = door_mat.node_tree.nodes
-        d_links = door_mat.node_tree.links
-        d_nodes.clear()
-        d_out = d_nodes.new("ShaderNodeOutputMaterial")
-        d_out.location = (300, 0)
-        d_bsdf = d_nodes.new("ShaderNodeBsdfPrincipled")
-        d_bsdf.location = (0, 0)
-        d_bsdf.inputs["Base Color"].default_value = (0.14, 0.10, 0.08, 1.0)
-        d_bsdf.inputs["Roughness"].default_value = 0.38
-        d_links.new(d_bsdf.outputs["BSDF"], d_out.inputs["Surface"])
         doors.data.materials.clear()
         doors.data.materials.append(door_mat)
 
@@ -350,8 +305,8 @@ def main():
                 return True
         return False
 
-    # Left corridor (-26.65, Y in -14..15)
-    for y in (-14.0, -9.0, -4.0, 1.0, 6.0, 11.0, 15.0):
+    # Left corridor (-26.65, Y in -18..15)
+    for y in (-17.5, -14.0, -9.0, -4.0, 1.0, 6.0, 11.0, 15.0):
         if has_floor_near(-26.65, y):
             light_idx += 1
             add_area_light(f"Light_Left_{light_idx}", (-26.65, y, 2.85), energy=220.0, size_x=0.6, size_y=1.8)
@@ -365,21 +320,21 @@ def main():
             light_idx += 1
             add_area_light(f"Light_Top_{light_idx}", (x, cy, 2.85), energy=220.0, size_x=1.8, size_y=0.6)
 
-    # Right corridor (X ~ 9.2, Y in -12..16)
-    for y in (-12.0, -6.0, 0.0, 5.0, 10.0, 14.0, 16.0):
+    # Right corridor (X ~ 9.2, Y in -17..16)
+    for y in (-16.5, -12.0, -6.0, 0.0, 5.0, 10.0, 14.0, 16.0):
         near_x = [vx for vx, vy in fl_pts if abs(vy - y) < 1.5 and 5.0 <= vx <= 12.5]
         if near_x:
             cx = sorted(near_x)[len(near_x) // 2]
             light_idx += 1
             add_area_light(f"Light_Right_{light_idx}", (cx, y, 2.85), energy=220.0, size_x=0.6, size_y=1.8)
 
-    # Bottom-right lab room (4 bright ceiling lights across furnished workspace)
+    # Bottom-right lab room (clean ceiling lights)
     for lx, ly in ((1.0, -13.5), (4.8, -13.5), (1.0, -17.5), (4.8, -17.5)):
         if has_floor_near(lx, ly):
             light_idx += 1
-            add_area_light(f"Light_Lab_{light_idx}", (lx, ly, 2.85), energy=260.0, size_x=0.9, size_y=1.8)
+            add_area_light(f"Light_Lab_{light_idx}", (lx, ly, 2.85), energy=240.0, size_x=0.9, size_y=1.8)
 
-    populate_semantic_furniture(scene)
+    populate_semantic_doors(scene, door_mat, chrome_mat)
     print(f"Placed {light_idx} corridor/lab AREA lights.")
 
     # Subtle ambient world background
@@ -458,26 +413,48 @@ def main():
     scene.render.image_settings.file_format = "PNG"
 
     os.makedirs(os.path.dirname(RENDER_PATH), exist_ok=True)
-    if not args.lab_only:
-        scene.camera = cam_obj
-        scene.render.filepath = RENDER_PATH
-        bpy.ops.render.render(write_still=True)
-        print(f"Saved render: {RENDER_PATH}")
+    if args.doors_showcase:
+        os.makedirs(TMP_SHOWCASE_DIR, exist_ok=True)
+        scene.render.resolution_x = 960
+        scene.render.resolution_y = 540
+        showcase_specs = [
+            ("DoorCam_LeftEnd", 24.0, Vector((-26.65, -10.5, 1.30)), Vector((-26.5, -19.0, 1.15)), "door_1_left_end.png"),
+            ("DoorCam_FireEast", 24.0, Vector((1.5, 9.0, 1.35)), Vector((10.0, 9.0, 1.35)), "door_2_fire_east.png"),
+            ("DoorCam_GlassNorth", 24.0, Vector((9.2, 7.5, 1.35)), Vector((9.5, 16.0, 1.35)), "door_3_glass_north.png"),
+            ("DoorCam_RightSouth", 24.0, Vector((9.2, -5.0, 1.35)), Vector((9.3, -18.5, 1.15)), "door_4_right_south.png"),
+        ]
+        for cname, lens, cpos, ctgt, fname in showcase_specs:
+            cd = bpy.data.cameras.new(cname)
+            cd.lens = lens
+            co = bpy.data.objects.new(cname, cd)
+            co.location = cpos
+            co.rotation_euler = (ctgt - cpos).to_track_quat("-Z", "Y").to_euler()
+            scene.collection.objects.link(co)
+            scene.camera = co
+            scene.render.filepath = os.path.join(TMP_SHOWCASE_DIR, fname)
+            bpy.ops.render.render(write_still=True)
+            print(f"Rendered door showcase panel: {fname}")
+    else:
+        if not args.lab_only:
+            scene.camera = cam_obj
+            scene.render.filepath = RENDER_PATH
+            bpy.ops.render.render(write_still=True)
+            print(f"Saved render: {RENDER_PATH}")
 
-        scene.camera = fire_cam_obj
-        scene.render.filepath = FIRE_RENDER_PATH
-        bpy.ops.render.render(write_still=True)
-        print(f"Saved fire door render: {FIRE_RENDER_PATH}")
+            scene.camera = fire_cam_obj
+            scene.render.filepath = FIRE_RENDER_PATH
+            bpy.ops.render.render(write_still=True)
+            print(f"Saved fire door render: {FIRE_RENDER_PATH}")
 
-        scene.camera = glass_cam_obj
-        scene.render.filepath = GLASS_RENDER_PATH
-        bpy.ops.render.render(write_still=True)
-        print(f"Saved glass render: {GLASS_RENDER_PATH}")
+            scene.camera = glass_cam_obj
+            scene.render.filepath = GLASS_RENDER_PATH
+            bpy.ops.render.render(write_still=True)
+            print(f"Saved glass render: {GLASS_RENDER_PATH}")
 
-    scene.camera = lab_cam_obj
-    scene.render.filepath = LAB_SEM_RENDER_PATH
-    bpy.ops.render.render(write_still=True)
-    print(f"Saved semantic lab render: {LAB_SEM_RENDER_PATH}")
+        scene.camera = lab_cam_obj
+        scene.render.filepath = LAB_SEM_RENDER_PATH
+        bpy.ops.render.render(write_still=True)
+        print(f"Saved semantic lab render: {LAB_SEM_RENDER_PATH}")
 
     scene.camera = cam_obj
 
