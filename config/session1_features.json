@@ -1,0 +1,38 @@
+{
+  "session": "multi_left_20261105_101728",
+  "trajectory_clearance_radius_m": 0.55,
+  "glass_zones": [
+    {
+      "name": "Right_Corridor_North_GlassDoor",
+      "evidence_frame": "frame_00720.jpg",
+      "xmin": 7.8,
+      "xmax": 11.2,
+      "ymin": 13.5,
+      "ymax": 15.3,
+      "door_height": 2.15,
+      "open_pass": false
+    }
+  ],
+  "wood_fire_door_zones": [
+    {
+      "name": "Top_Corridor_West_FireDoor",
+      "evidence_frame": "frame_01440.jpg",
+      "xmin": -21.5,
+      "xmax": -19.5,
+      "ymin": 7.0,
+      "ymax": 10.5,
+      "door_height": 2.15,
+      "open_half": true
+    },
+    {
+      "name": "Top_Corridor_East_FireDoor",
+      "evidence_frame": "frame_03615.jpg",
+      "xmin": 6.0,
+      "xmax": 7.6,
+      "ymin": 7.2,
+      "ymax": 10.5,
+      "door_height": 2.15,
+      "open_half": true
+    }
+  ]
+}

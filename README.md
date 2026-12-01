@@ -41,40 +41,49 @@ Blender PBR Materials (using docs/reference_frames/) → CARLA (.fbx)
 ### 1. Leveled 21.5M-Point Cloud (`Session_1`)
 ![Leveled 21.5M Point Cloud Top and Side View](docs/images/session1_hq_preview.png)
 
-### 2. Clean Architectural Floorplan & Wall Contours (`session1_building.obj`)
+### 2. Clean Architectural Floorplan, Trajectory Sync & Verified Features (`session1_building.obj`)
+- **Methodology:** Followed the Camera + LiDAR verified pipeline in [`WORKFLOW.md`](WORKFLOW.md) (`scripts/sync_trajectory_frames.py` + `config/session1_features.json`) so walls, dark wood fire doors, and frameless glass doors match real video frames with zero blind guessing.
 - **Floor Slab:** `4,140` triangles (`Z = 0.0 m`)
-- **Extruded Walls:** `32` simplified contours, `1,056` triangles (`Z = 0.0 → 3.0 m`)
+- **Walls (`Walls`):** `470` solid segments + `15` trajectory-cleared lintels (`1,036` triangles)
+- **Wood Fire Doors (`Doors`):** `33` segments (`66` triangles, dark espresso half-leaf doors matching `frame_01440.jpg` & `frame_03615.jpg`)
+- **Glass Partitions (`GlassPartitions`):** `10` verified segments (`20` triangles, frameless glass at `Right_Corridor_North_GlassDoor` matching `frame_00720.jpg`)
 - **Ceiling Slab:** `4,140` triangles (`Z = 3.0 m`)
-- **Total Mesh:** `18,672` vertices, `9,336` faces (`1.20 MB`, `1 unit = 1 meter`)
+- **Total Mesh:** `18,804` vertices, `9,402` faces (`1.21 MB`, `1 unit = 1 meter`)
 
+![Trajectory Synced to Camera Frames](docs/images/trajectory_frame_map.png)
 ![Architectural Mesh Preview](docs/images/session1_mesh_preview.png)
 
 ### 3. Real-World Visual Reference (QCar2 Front CSI Camera)
-Captured frames in `docs/reference_frames/` serve as PBR material references for Blender/CARLA (polished terrazzo floor tiles, beige lower wall panels, white upper walls, dark doors, and linear LED ceiling strips):
+Captured frames in `docs/reference_frames/` serve as PBR material references for Blender/CARLA (polished terrazzo floor tiles, beige lower wall panels, white upper walls, dark wood fire doors, frameless glass partition, and linear LED ceiling strips):
 
 ![Reference Corridor Frame](docs/reference_frames/frame_01_frame_00450.jpg)
 
 ### 4. Blender PBR Scene & CARLA FBX Export (`session1_carla.fbx`)
 - **Textures (`scripts/generate_textures.py`):** 1024×1024 seamless PBR maps matched to the reference camera photos (polished speckled terrazzo tiles + roughness map, two-tone beige lower stone wainscoting + matte off-white upper walls + roughness map, acoustic ceiling grid + emissive LED strips).
-- **Blender 5.3 Headless Scene (`scripts/build_carla_scene.py`):** Solidifies walls (`6 cm` thickness for zero back-face culling), distributes `22` warm-white corridor/lab `AREA` lights, packs textures, renders a `1280×720` Cycles preview, and exports `session1_carla.blend` (`3.62 MB`) + `session1_carla.fbx` (`3.66 MB`, embedded textures, `1 unit = 1 m`) ready for CARLA / Unreal Engine import.
+- **Blender 5.3 Headless Scene (`scripts/build_carla_scene.py`):** Solidifies `Walls` (`6 cm`), `Doors` (`5 cm`, dark wood PBR), and `GlassPartitions` (`2.5 cm`, transmissive glass PBR), distributes `23` warm-white corridor/lab `AREA` lights, packs textures, renders 3 `1280×720` Cycles verification views, and exports `session1_carla.blend` (`3.63 MB`) + `session1_carla.fbx` (`3.69 MB`, embedded textures, `1 unit = 1 m`) ready for CARLA / Unreal Engine import.
 
-![Blender Cycles Corridor Render](docs/images/blender_corridor_render.png)
+| Main Left Corridor (Solid Columns) | Top Corridor Dark Wood Fire Door | Right Corridor North Glass Door |
+| :---: | :---: | :---: |
+| ![Blender Cycles Corridor Render](docs/images/blender_corridor_render.png) | ![Blender Cycles Fire Door Render](docs/images/blender_fire_door_render.png) | ![Blender Cycles Glass Door Render](docs/images/blender_glass_doors_render.png) |
 
 ## Repository Structure
 
 ```text
+├── WORKFLOW.md                     # 6-stage Camera+LiDAR verified SOP (zero guesswork)
 ├── config/
-│   └── mid360_hq.yaml              # Stable FAST-LIO2 configuration (0.5/0.5 + dense 10 Hz)
+│   ├── mid360_hq.yaml              # Stable FAST-LIO2 configuration (0.5/0.5 + dense 10 Hz)
+│   └── session1_features.json      # Camera-verified glass, fire door & clearance zones
 ├── calib/
 │   ├── calib_final.json            # Extrinsic LiDAR-to-Camera calibration
 │   └── intrinsics.yaml             # CSI front fisheye camera intrinsics (1640×1232)
 ├── scripts/
 │   ├── level_pcd_hq.py             # Memory-mapped RANSAC/SVD leveling & colorization
-│   ├── prepare_carla_layers.py     # Layer splitting (Floor/Walls/Ceiling) & OBJ mesh builder
+│   ├── sync_trajectory_frames.py   # Transforms FAST-LIO2 trajectory & syncs camera frames
+│   ├── prepare_carla_layers.py     # Layer splitting (Floor/Walls/Doors/Glass/Ceiling) & OBJ mesh
 │   ├── generate_textures.py        # Seamless PBR texture generator matching QCar2 photos
-│   └── build_carla_scene.py        # Headless Blender 5.3 PBR setup, lighting, render & FBX export
+│   └── build_carla_scene.py        # Headless Blender 5.3 PBR setup, lighting, 3 renders & FBX export
 └── docs/
-    ├── images/                     # Point cloud, mesh, and Blender Cycles renders
+    ├── images/                     # Trajectory map, mesh preview, and Blender Cycles renders
     └── reference_frames/           # Evenly sampled QCar2 camera frames for PBR texturing
 ```
 
@@ -84,15 +93,18 @@ Captured frames in `docs/reference_frames/` serve as PBR material references for
 # 1. Level, center, trim outliers, and colorize the 21.5M-point FAST-LIO2 PCD
 python scripts/level_pcd_hq.py
 
-# 2. Subsample to 4 cm and apply SOR noise filtering in CloudCompare
+# 2. Sync FAST-LIO2 trajectory poses with decoded camera frames
+python scripts/sync_trajectory_frames.py
+
+# 3. Subsample to 4 cm and apply SOR noise filtering in CloudCompare
 Start-Process "C:\Program Files\CloudCompare\CloudCompare.exe" `
   -ArgumentList '-SILENT -NO_TIMESTAMP -O "C:\Users\bodya\Studio\unfold\sessions\session1_map_hq_leveled.ply" -SS SPATIAL 0.04 -SOR 12 2.0 -C_EXPORT_FMT PLY -PLY_EXPORT_FMT BINARY_LE -SAVE_CLOUDS FILE "C:\Users\bodya\Studio\unfold\sessions\session1_clean_4cm.ply"' `
   -Wait
 
-# 3. Split Floor/Walls/Ceiling PLY layers and export architectural OBJ mesh
+# 4. Split Floor/Walls/Ceiling PLY layers and export verified architectural OBJ mesh
 python scripts/prepare_carla_layers.py
 
-# 4. Generate PBR textures and build Blender scene + CARLA FBX export
+# 5. Generate PBR textures and build Blender scene + 3 Cycles renders + CARLA FBX export
 python scripts/generate_textures.py
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python scripts/build_carla_scene.py
 ```

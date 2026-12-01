@@ -7,6 +7,7 @@ TEX_DIR = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\textures"
 BLEND_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_carla.blend"
 FBX_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_carla.fbx"
 RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_corridor_render.png"
+FIRE_RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_fire_door_render.png"
 GLASS_RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_glass_doors_render.png"
 
 
@@ -86,6 +87,7 @@ def main():
     walls = bpy.data.objects.get("Walls")
     floor = bpy.data.objects.get("Floor")
     ceiling = bpy.data.objects.get("Ceiling")
+    doors = bpy.data.objects.get("Doors")
     glass = bpy.data.objects.get("GlassPartitions")
     assert walls and floor and ceiling, f"Missing expected objects: {[o.name for o in bpy.data.objects]}"
 
@@ -95,7 +97,7 @@ def main():
             for loop_uv in obj_uv.data.uv_layers.active.data:
                 loop_uv.uv.y = loop_uv.uv.y / 1.5
 
-    # Solidify Walls so both sides render cleanly in CARLA / Unreal Engine
+    # Solidify Walls, Doors, and GlassPartitions so both sides render cleanly in CARLA / Unreal Engine
     bpy.ops.object.select_all(action="DESELECT")
     walls.select_set(True)
     bpy.context.view_layer.objects.active = walls
@@ -104,12 +106,21 @@ def main():
     mod.offset = 0.0
     bpy.ops.object.modifier_apply(modifier=mod.name)
 
+    if doors:
+        bpy.ops.object.select_all(action="DESELECT")
+        doors.select_set(True)
+        bpy.context.view_layer.objects.active = doors
+        dmod = doors.modifiers.new(name="DoorThickness", type="SOLIDIFY")
+        dmod.thickness = 0.05
+        dmod.offset = 0.0
+        bpy.ops.object.modifier_apply(modifier=dmod.name)
+
     if glass:
         bpy.ops.object.select_all(action="DESELECT")
         glass.select_set(True)
         bpy.context.view_layer.objects.active = glass
         gmod = glass.modifiers.new(name="GlassThickness", type="SOLIDIFY")
-        gmod.thickness = 0.03
+        gmod.thickness = 0.025
         gmod.offset = 0.0
         bpy.ops.object.modifier_apply(modifier=gmod.name)
 
@@ -130,6 +141,22 @@ def main():
     walls.data.materials.append(wall_mat)
     ceiling.data.materials.clear()
     ceiling.data.materials.append(ceiling_mat)
+
+    if doors:
+        door_mat = bpy.data.materials.new(name="Door_Wood_Mat")
+        door_mat.use_nodes = True
+        d_nodes = door_mat.node_tree.nodes
+        d_links = door_mat.node_tree.links
+        d_nodes.clear()
+        d_out = d_nodes.new("ShaderNodeOutputMaterial")
+        d_out.location = (300, 0)
+        d_bsdf = d_nodes.new("ShaderNodeBsdfPrincipled")
+        d_bsdf.location = (0, 0)
+        d_bsdf.inputs["Base Color"].default_value = (0.14, 0.10, 0.08, 1.0)
+        d_bsdf.inputs["Roughness"].default_value = 0.38
+        d_links.new(d_bsdf.outputs["BSDF"], d_out.inputs["Surface"])
+        doors.data.materials.clear()
+        doors.data.materials.append(door_mat)
 
     if glass:
         glass_mat = bpy.data.materials.new(name="Glass_Mat")
@@ -179,8 +206,8 @@ def main():
             light_idx += 1
             add_area_light(f"Light_Top_{light_idx}", (x, cy, 2.85), energy=220.0, size_x=1.8, size_y=0.6)
 
-    # Right corridor (X ~ 9.2, Y in -12..14)
-    for y in (-12.0, -6.0, 0.0, 5.0, 10.0, 14.0):
+    # Right corridor (X ~ 9.2, Y in -12..16)
+    for y in (-12.0, -6.0, 0.0, 5.0, 10.0, 14.0, 16.0):
         near_x = [vx for vx, vy in fl_pts if abs(vy - y) < 1.5 and 5.0 <= vx <= 12.5]
         if near_x:
             cx = sorted(near_x)[len(near_x) // 2]
@@ -217,14 +244,26 @@ def main():
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
 
-    # Camera 2: Top Corridor looking +X at glass partition & open glass doorway
+    # Camera 2: Top Corridor looking +X at dark wood double fire door (frame_03615.jpg match)
+    fire_cam_data = bpy.data.cameras.new(name="FireDoorCam")
+    fire_cam_data.lens = 24.0
+    fire_cam_data.clip_start = 0.1
+    fire_cam_data.clip_end = 200.0
+    fire_cam_obj = bpy.data.objects.new(name="FireDoorCam", object_data=fire_cam_data)
+    fcam_pos = Vector((1.5, 9.0, 1.35))
+    fcam_target = Vector((10.0, 9.0, 1.35))
+    fire_cam_obj.location = fcam_pos
+    fire_cam_obj.rotation_euler = (fcam_target - fcam_pos).to_track_quat("-Z", "Y").to_euler()
+    scene.collection.objects.link(fire_cam_obj)
+
+    # Camera 3: Right Corridor looking +Y NORTH at real frameless glass door (frame_00720.jpg match)
     glass_cam_data = bpy.data.cameras.new(name="GlassDoorCam")
     glass_cam_data.lens = 24.0
     glass_cam_data.clip_start = 0.1
     glass_cam_data.clip_end = 200.0
     glass_cam_obj = bpy.data.objects.new(name="GlassDoorCam", object_data=glass_cam_data)
-    gcam_pos = Vector((1.5, 9.0, 1.35))
-    gcam_target = Vector((10.0, 9.0, 1.35))
+    gcam_pos = Vector((9.2, 7.5, 1.35))
+    gcam_target = Vector((9.5, 16.0, 1.35))
     glass_cam_obj.location = gcam_pos
     glass_cam_obj.rotation_euler = (gcam_target - gcam_pos).to_track_quat("-Z", "Y").to_euler()
     scene.collection.objects.link(glass_cam_obj)
@@ -251,6 +290,11 @@ def main():
     scene.render.filepath = RENDER_PATH
     bpy.ops.render.render(write_still=True)
     print(f"Saved render: {RENDER_PATH}")
+
+    scene.camera = fire_cam_obj
+    scene.render.filepath = FIRE_RENDER_PATH
+    bpy.ops.render.render(write_still=True)
+    print(f"Saved fire door render: {FIRE_RENDER_PATH}")
 
     scene.camera = glass_cam_obj
     scene.render.filepath = GLASS_RENDER_PATH
