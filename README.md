@@ -54,13 +54,20 @@ Blender PBR Materials (using docs/reference_frames/) → CARLA (.fbx)
 ![Architectural Mesh Preview](docs/images/session1_mesh_preview.png)
 
 ### 3. Real-World Visual Reference (QCar2 Front CSI Camera)
-Captured frames in `docs/reference_frames/` serve as PBR material references for Blender/CARLA (polished terrazzo floor tiles, beige lower wall panels, white upper walls, dark wood fire doors, frameless glass partition, and linear LED ceiling strips):
+Captured frames in `docs/reference_frames/` serve as PBR material references for Blender/CARLA (polished terrazzo floor tiles, beige lower wall panels, white upper walls, dark wood fire doors, frameless glass partition, lab benches/stools, and linear LED ceiling strips):
 
-![Reference Corridor Frame](docs/reference_frames/frame_01_frame_00450.jpg)
+| Corridor & Doors (`frame_00450`) | Mid Corridor (`frame_01350`) | Junction & Signs (`frame_02265`) |
+| :---: | :---: | :---: |
+| ![Reference 01](docs/reference_frames/frame_01_frame_00450.jpg) | ![Reference 02](docs/reference_frames/frame_02_frame_01350.jpg) | ![Reference 03](docs/reference_frames/frame_03_frame_02265.jpg) |
+| **Main Hall (`frame_03165`)** | **Corridor Approach (`frame_04080`)** | **Final Lab (`frame_04980`)** |
+| ![Reference 04](docs/reference_frames/frame_04_frame_03165.jpg) | ![Reference 05](docs/reference_frames/frame_05_frame_04080.jpg) | ![Reference 06](docs/reference_frames/frame_06_frame_04980.jpg) |
 
-### 4. Blender PBR Scene & CARLA FBX Export (`session1_carla.fbx`)
+### 4. Blender PBR Scene, AI Doors Showcase & CARLA FBX Export (`session1_carla.fbx`)
 - **Textures (`scripts/generate_textures.py`):** 1024×1024 seamless PBR maps matched to the reference camera photos (polished speckled terrazzo tiles + roughness map, two-tone beige lower stone wainscoting + matte off-white upper walls + roughness map, acoustic ceiling grid + emissive LED strips).
-- **Blender 5.3 Headless Scene (`scripts/build_carla_scene.py`):** Solidifies `Walls` (`6 cm`), `Doors` (`5 cm`, dark wood PBR), and `GlassPartitions` (`2.5 cm`, transmissive glass PBR), distributes `23` warm-white corridor/lab `AREA` lights, packs textures, renders 3 `1280×720` Cycles verification views, and exports `session1_carla.blend` (`3.63 MB`) + `session1_carla.fbx` (`3.69 MB`, embedded textures, `1 unit = 1 m`) ready for CARLA / Unreal Engine import.
+- **Blender 5.3 Headless Scene (`scripts/build_carla_scene.py`):** Solidifies `Walls` (`6 cm`), `Doors` (`5 cm`, dark wood PBR), and `GlassPartitions` (`2.5 cm`, transmissive glass PBR), automatically places **`10` AI-detected semantic doors + steel frames** (`SemanticDoors`, avoiding fire-door zones & trajectory crossings), distributes `25` warm-white corridor/lab `AREA` lights, packs textures, and exports clean `session1_carla.blend` (`3.64 MB`) + `session1_carla.fbx` (`3.79 MB`, embedded textures, `1 unit = 1 m`) ready for CARLA / Unreal Engine import.
+
+#### 4-Angle Semantic Doors & Glass Showcase (`--doors-showcase`)
+![4-Angle Semantic Doors Showcase](docs/images/blender_doors_showcase.png)
 
 | Main Left Corridor (Solid Columns) | Top Corridor Dark Wood Fire Door | Right Corridor North Glass Door |
 | :---: | :---: | :---: |
@@ -68,12 +75,24 @@ Captured frames in `docs/reference_frames/` serve as PBR material references for
 
 ### 5. Stage A & Stage B — 6-DoF LiDAR-Camera Semantic Fusion (`Mask2Former` → 3D)
 - **Stage A — Verified 6-DoF Sensor Projection (`scripts/fuse_lidar_camera.py`):** Projects the 1.06M-point cloud into the 363 raw `1640×1232` fisheye camera frames using `calib/calib_final.json` and Z-buffer occlusion handling (`1,060,740 / 1,064,148` points = `99.7%` true-color RGB coverage).
-- **Stage B — 2D Semantic Segmentation on Colab + 3D Voting (`notebooks/stage_b_semantic_segmentation.ipynb` + `scripts/fuse_semantic_3d.py`):** Runs `facebook/mask2former-swin-large-ade-semantic` on the raw 2D camera images (never on sparse point renders!), projects 9 semantic classes (`wall`, `floor`, `ceiling`, `door`, `glass`, `table`, `chair`, `person` dynamic filter) back into 3D, strips walking-person points, and extracts 3D object bounding boxes (`semantic_objects.json`).
+- **Stage B — 2D Semantic Segmentation on Colab + 3D Voting (`notebooks/stage_b_semantic_segmentation.ipynb` + `scripts/fuse_semantic_3d.py`):** Runs `facebook/mask2former-swin-large-ade-semantic` on the raw 2D camera images (never on sparse point renders!), projects 9 semantic classes (`wall`: 584,269 pts, `floor`: 122,158 pts, `ceiling`: 259,083 pts, `door`: 8,578 pts, `glass`: 5,591 pts, `table`: 4,802 pts, `chair`: 9,802 pts) back into 3D, filters `377` dynamic `person` points, and extracts `52` 3D object clusters (`16` doors, `11` glass, `7` tables, `18` chairs in `semantic_objects.json`).
   - 🚀 **Open Stage B Notebook in Google Colab:** https://colab.research.google.com/github/abdlrhmanfahd/university-3d-mapping/blob/main/notebooks/stage_b_semantic_segmentation.ipynb
 
 ![6-DoF LiDAR-Camera Projection Verification](docs/images/calib_projection_check.png)
 ![Fused True-Color Point Cloud](docs/images/rgb_fused_preview.png)
 ![3D Semantic Point Cloud](docs/images/semantic_3d_preview.png)
+![AI Doors and Glass Proof](docs/images/ai_doors_glass_proof.png)
+
+### 6. Final Lab Room Progression (LiDAR Cloud → Architectural Shell → Semantic Furniture Studies)
+Comparing the raw LiDAR point cloud of the final lab (`95,247` points showing benches, rolling stools, and the central table) against the clean CARLA architectural shell (`blender_lab_render.png`) and experimental procedural furniture placement from `semantic_objects.json`:
+
+| Final Lab LiDAR Cloud (Top & 3D) | Clean Architectural Shell (CARLA Target) |
+| :---: | :---: |
+| ![Final Lab LiDAR Point Cloud](docs/images/lab_pointcloud_view.png) | ![Clean Lab Architectural Shell](docs/images/blender_lab_render.png) |
+
+| Semantic Furniture View 1 | Semantic Furniture View 2 (Corner) | Semantic Furniture View 3 (Overhead) |
+| :---: | :---: | :---: |
+| ![Semantic Lab Render 1](docs/images/blender_lab_semantic_render.png) | ![Semantic Lab Render 2](docs/images/blender_lab_angle2.png) | ![Semantic Lab Render 3](docs/images/blender_lab_angle3.png) |
 
 ## Repository Structure
 
