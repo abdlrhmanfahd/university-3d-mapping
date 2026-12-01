@@ -242,16 +242,20 @@ def build_architectural_obj(x, y, z, obj_path, mtl_path, preview_path):
             cur_vn = vn_idx
             vn_idx += 1
 
-            # Check if walkable floor exists on BOTH sides (+0.45m and -0.45m along normal)
-            both_votes = 0
-            for t in (0.25, 0.50, 0.75):
-                sx = wx0 + t * dx
-                sy = wy0 + t * dy
-                s_pos = sample_patch_max(clean_occ, sx + 0.45 * nx, sy + 0.45 * ny) > 0
-                s_neg = sample_patch_max(clean_occ, sx - 0.45 * nx, sy - 0.45 * ny) > 0
-                if s_pos and s_neg:
-                    both_votes += 1
-            both_sides_floor = both_votes >= 2
+            # Only long interior partitions (>= 1.2m) with continuous floor on both sides (±0.6m and ±1.0m) are glass/doorways
+            both_sides_floor = False
+            if seg_len >= 1.2:
+                both_votes = 0
+                for t in (0.25, 0.50, 0.75):
+                    sx = wx0 + t * dx
+                    sy = wy0 + t * dy
+                    s_pos_near = sample_patch_max(clean_occ, sx + 0.60 * nx, sy + 0.60 * ny) > 0
+                    s_neg_near = sample_patch_max(clean_occ, sx - 0.60 * nx, sy - 0.60 * ny) > 0
+                    s_pos_far = sample_patch_max(clean_occ, sx + 1.00 * nx, sy + 1.00 * ny) > 0
+                    s_neg_far = sample_patch_max(clean_occ, sx - 1.00 * nx, sy - 1.00 * ny) > 0
+                    if s_pos_near and s_neg_near and s_pos_far and s_neg_far:
+                        both_votes += 1
+                both_sides_floor = both_votes >= 2
 
             u_next = u_acc + seg_len * 0.5
             seg_px = ((int(c0), int(r0)), (int(c1), int(r1)))

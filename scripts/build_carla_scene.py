@@ -7,6 +7,7 @@ TEX_DIR = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\textures"
 BLEND_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_carla.blend"
 FBX_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_carla.fbx"
 RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_corridor_render.png"
+GLASS_RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_glass_doors_render.png"
 
 
 def load_image(filename, colorspace="sRGB"):
@@ -140,14 +141,14 @@ def main():
         g_out.location = (300, 0)
         g_bsdf = g_nodes.new("ShaderNodeBsdfPrincipled")
         g_bsdf.location = (0, 0)
-        g_bsdf.inputs["Base Color"].default_value = (0.82, 0.92, 0.94, 1.0)
-        g_bsdf.inputs["Roughness"].default_value = 0.06
+        g_bsdf.inputs["Base Color"].default_value = (0.80, 0.92, 0.95, 1.0)
+        g_bsdf.inputs["Roughness"].default_value = 0.04
         if "IOR" in g_bsdf.inputs:
             g_bsdf.inputs["IOR"].default_value = 1.45
         if "Transmission Weight" in g_bsdf.inputs:
-            g_bsdf.inputs["Transmission Weight"].default_value = 0.85
+            g_bsdf.inputs["Transmission Weight"].default_value = 0.88
         if "Alpha" in g_bsdf.inputs:
-            g_bsdf.inputs["Alpha"].default_value = 0.35
+            g_bsdf.inputs["Alpha"].default_value = 0.28
         g_links.new(g_bsdf.outputs["BSDF"], g_out.inputs["Surface"])
         glass.data.materials.clear()
         glass.data.materials.append(glass_mat)
@@ -203,7 +204,7 @@ def main():
         bg.inputs["Color"].default_value = (0.18, 0.18, 0.20, 1.0)
         bg.inputs["Strength"].default_value = 0.25
 
-    # Camera looking straight down the Left Corridor (+Y direction)
+    # Camera 1: Left Corridor looking +Y (solid columns & main hall)
     cam_data = bpy.data.cameras.new(name="CorridorCam")
     cam_data.lens = 26.0
     cam_data.clip_start = 0.1
@@ -216,6 +217,18 @@ def main():
     scene.collection.objects.link(cam_obj)
     scene.camera = cam_obj
 
+    # Camera 2: Top Corridor looking +X at glass partition & open glass doorway
+    glass_cam_data = bpy.data.cameras.new(name="GlassDoorCam")
+    glass_cam_data.lens = 24.0
+    glass_cam_data.clip_start = 0.1
+    glass_cam_data.clip_end = 200.0
+    glass_cam_obj = bpy.data.objects.new(name="GlassDoorCam", object_data=glass_cam_data)
+    gcam_pos = Vector((1.5, 9.0, 1.35))
+    gcam_target = Vector((10.0, 9.0, 1.35))
+    glass_cam_obj.location = gcam_pos
+    glass_cam_obj.rotation_euler = (gcam_target - gcam_pos).to_track_quat("-Z", "Y").to_euler()
+    scene.collection.objects.link(glass_cam_obj)
+
     # Pack generated textures inside .blend
     bpy.ops.file.pack_all()
 
@@ -224,18 +237,27 @@ def main():
     scene.cycles.device = "CPU"
     scene.cycles.samples = 24
     scene.cycles.use_denoising = True
-    scene.cycles.max_bounces = 4
+    scene.cycles.max_bounces = 6
     scene.cycles.diffuse_bounces = 2
-    scene.cycles.glossy_bounces = 2
+    scene.cycles.glossy_bounces = 3
+    scene.cycles.transmission_bounces = 6
     scene.render.resolution_x = 1280
     scene.render.resolution_y = 720
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
-    scene.render.filepath = RENDER_PATH
 
     os.makedirs(os.path.dirname(RENDER_PATH), exist_ok=True)
+    scene.camera = cam_obj
+    scene.render.filepath = RENDER_PATH
     bpy.ops.render.render(write_still=True)
     print(f"Saved render: {RENDER_PATH}")
+
+    scene.camera = glass_cam_obj
+    scene.render.filepath = GLASS_RENDER_PATH
+    bpy.ops.render.render(write_still=True)
+    print(f"Saved glass render: {GLASS_RENDER_PATH}")
+
+    scene.camera = cam_obj
 
     # Save .blend and export CARLA .fbx with embedded textures
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
