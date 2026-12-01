@@ -85,12 +85,14 @@ def main():
     walls = bpy.data.objects.get("Walls")
     floor = bpy.data.objects.get("Floor")
     ceiling = bpy.data.objects.get("Ceiling")
+    glass = bpy.data.objects.get("GlassPartitions")
     assert walls and floor and ceiling, f"Missing expected objects: {[o.name for o in bpy.data.objects]}"
 
-    # Normalize Wall UV.y from [0, 1.5] -> [0, 1.0] across Z = 0..3 m
-    if walls.data.uv_layers.active:
-        for loop_uv in walls.data.uv_layers.active.data:
-            loop_uv.uv.y = loop_uv.uv.y / 1.5
+    # Normalize Wall (and Glass) UV.y from [0, 1.5] -> [0, 1.0] across Z = 0..3 m
+    for obj_uv in (walls, glass):
+        if obj_uv and obj_uv.data.uv_layers.active:
+            for loop_uv in obj_uv.data.uv_layers.active.data:
+                loop_uv.uv.y = loop_uv.uv.y / 1.5
 
     # Solidify Walls so both sides render cleanly in CARLA / Unreal Engine
     bpy.ops.object.select_all(action="DESELECT")
@@ -100,6 +102,15 @@ def main():
     mod.thickness = 0.06
     mod.offset = 0.0
     bpy.ops.object.modifier_apply(modifier=mod.name)
+
+    if glass:
+        bpy.ops.object.select_all(action="DESELECT")
+        glass.select_set(True)
+        bpy.context.view_layer.objects.active = glass
+        gmod = glass.modifiers.new(name="GlassThickness", type="SOLIDIFY")
+        gmod.thickness = 0.03
+        gmod.offset = 0.0
+        bpy.ops.object.modifier_apply(modifier=gmod.name)
 
     # Setup PBR Materials
     floor_mat = setup_material("Floor_Mat", "floor_terrazzo_albedo.png", "floor_terrazzo_roughness.png")
@@ -118,6 +129,28 @@ def main():
     walls.data.materials.append(wall_mat)
     ceiling.data.materials.clear()
     ceiling.data.materials.append(ceiling_mat)
+
+    if glass:
+        glass_mat = bpy.data.materials.new(name="Glass_Mat")
+        glass_mat.use_nodes = True
+        g_nodes = glass_mat.node_tree.nodes
+        g_links = glass_mat.node_tree.links
+        g_nodes.clear()
+        g_out = g_nodes.new("ShaderNodeOutputMaterial")
+        g_out.location = (300, 0)
+        g_bsdf = g_nodes.new("ShaderNodeBsdfPrincipled")
+        g_bsdf.location = (0, 0)
+        g_bsdf.inputs["Base Color"].default_value = (0.82, 0.92, 0.94, 1.0)
+        g_bsdf.inputs["Roughness"].default_value = 0.06
+        if "IOR" in g_bsdf.inputs:
+            g_bsdf.inputs["IOR"].default_value = 1.45
+        if "Transmission Weight" in g_bsdf.inputs:
+            g_bsdf.inputs["Transmission Weight"].default_value = 0.85
+        if "Alpha" in g_bsdf.inputs:
+            g_bsdf.inputs["Alpha"].default_value = 0.35
+        g_links.new(g_bsdf.outputs["BSDF"], g_out.inputs["Surface"])
+        glass.data.materials.clear()
+        glass.data.materials.append(glass_mat)
 
     # Distribute warm-white corridor and lab ceiling lights using floor occupancy clusters
     fl_pts = [(v.co.x, v.co.y) for v in floor.data.vertices]

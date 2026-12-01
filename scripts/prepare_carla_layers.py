@@ -115,6 +115,13 @@ def build_architectural_obj(x, y, z, obj_path, mtl_path, preview_path):
     np.add.at(wall_dens, (w_cy, w_cx), 1)
     wall_bin = np.where(wall_dens >= 2, 255, 0).astype(np.uint8)
 
+    # Mid-height density grid (0.60 <= Z <= 1.85) to distinguish open doorways from closed partitions
+    m_mask = (z >= 0.60) & (z <= 1.85)
+    m_cx = np.clip(np.floor((x[m_mask] - x0) / res).astype(np.int32), 0, W - 1)
+    m_cy = np.clip(np.floor((y[m_mask] - y0) / res).astype(np.int32), 0, H - 1)
+    mid_dens = np.zeros((H, W), dtype=np.int32)
+    np.add.at(mid_dens, (m_cy, m_cx), 1)
+
     k3 = np.ones((3, 3), dtype=np.uint8)
     wall_bin = cv2.morphologyEx(wall_bin, cv2.MORPH_CLOSE, k3)
 
@@ -136,6 +143,7 @@ def build_architectural_obj(x, y, z, obj_path, mtl_path, preview_path):
         mf.write("# Architectural materials for Blender / CARLA import\n")
         mf.write("newmtl Floor_Mat\nKd 0.55 0.57 0.60\nKa 0.1 0.1 0.1\nKs 0.15 0.15 0.15\nNs 32.0\n\n")
         mf.write("newmtl Wall_Mat\nKd 0.85 0.84 0.80\nKa 0.1 0.1 0.1\nKs 0.05 0.05 0.05\nNs 16.0\n\n")
+        mf.write("newmtl Glass_Mat\nKd 0.78 0.90 0.94\nKa 0.1 0.1 0.1\nKs 0.60 0.60 0.60\nd 0.35\nNs 96.0\n\n")
         mf.write("newmtl Ceiling_Mat\nKd 0.92 0.92 0.92\nKa 0.1 0.1 0.1\nKs 0.05 0.05 0.05\nNs 16.0\n")
 
     # Build OBJ geometry cleanly using run-length quads for Floor/Ceiling and extruded contours for Walls
@@ -199,7 +207,24 @@ def build_architectural_obj(x, y, z, obj_path, mtl_path, preview_path):
             )
         )
 
+    def sample_patch_max(grid, wx, wy):
+        c = int(np.floor((wx - x0) / res))
+        r = int(np.floor((wy - y0) / res))
+        r0_p, r1_p = max(0, r - 1), min(H, r + 2)
+        c0_p, c1_p = max(0, c - 1), min(W, c + 2)
+        if r0_p >= r1_p or c0_p >= c1_p:
+            return 0
+        return int(grid[r0_p:r1_p, c0_p:c1_p].max())
+
     wall_faces = []
+    glass_faces = []
+    wall_segs_px = []
+    glass_segs_px = []
+    door_segs_px = []
+    solid_seg_count = 0
+    glass_seg_count = 0
+    door_seg_count = 0
+
     for poly in wall_polys:
         n_pts = len(poly)
         u_acc = 0.0
@@ -212,20 +237,63 @@ def build_architectural_obj(x, y, z, obj_path, mtl_path, preview_path):
             seg_len = float(np.hypot(dx, dy))
             if seg_len < 1e-4:
                 continue
-            # Outward-ish horizontal normal for shading
             nx, ny = dy / seg_len, -dx / seg_len
             vn_lines.append(f"vn {nx:.4f} {ny:.4f} 0.0")
             cur_vn = vn_idx
             vn_idx += 1
 
+            # Check if walkable floor exists on BOTH sides (+0.45m and -0.45m along normal)
+            both_votes = 0
+            for t in (0.25, 0.50, 0.75):
+                sx = wx0 + t * dx
+                sy = wy0 + t * dy
+                s_pos = sample_patch_max(clean_occ, sx + 0.45 * nx, sy + 0.45 * ny) > 0
+                s_neg = sample_patch_max(clean_occ, sx - 0.45 * nx, sy - 0.45 * ny) > 0
+                if s_pos and s_neg:
+                    both_votes += 1
+            both_sides_floor = both_votes >= 2
+
             u_next = u_acc + seg_len * 0.5
-            wall_faces.extend(
-                add_quad(
-                    (wx0, wy0, 0.0), (wx1, wy1, 0.0), (wx1, wy1, 3.0), (wx0, wy0, 3.0),
-                    (u_acc, 0.0), (u_next, 0.0), (u_next, 1.5), (u_acc, 1.5),
-                    cur_vn,
+            seg_px = ((int(c0), int(r0)), (int(c1), int(r1)))
+
+            if not both_sides_floor:
+                solid_seg_count += 1
+                wall_segs_px.append(seg_px)
+                wall_faces.extend(
+                    add_quad(
+                        (wx0, wy0, 0.0), (wx1, wy1, 0.0), (wx1, wy1, 3.0), (wx0, wy0, 3.0),
+                        (u_acc, 0.0), (u_next, 0.0), (u_next, 1.5), (u_acc, 1.5),
+                        cur_vn,
+                    )
                 )
-            )
+            else:
+                mid_samples = [
+                    sample_patch_max(mid_dens, wx0 + t * dx, wy0 + t * dy)
+                    for t in np.linspace(0.1, 0.9, 5)
+                ]
+                if float(np.median(mid_samples)) < 2.0:
+                    # Open doorway / corridor pass-through: upper transom only (2.15m -> 3.0m)
+                    door_seg_count += 1
+                    door_segs_px.append(seg_px)
+                    v_lo = 1.5 * (2.15 / 3.0)
+                    glass_faces.extend(
+                        add_quad(
+                            (wx0, wy0, 2.15), (wx1, wy1, 2.15), (wx1, wy1, 3.0), (wx0, wy0, 3.0),
+                            (u_acc, v_lo), (u_next, v_lo), (u_next, 1.5), (u_acc, 1.5),
+                            cur_vn,
+                        )
+                    )
+                else:
+                    # Full-height interior glass partition
+                    glass_seg_count += 1
+                    glass_segs_px.append(seg_px)
+                    glass_faces.extend(
+                        add_quad(
+                            (wx0, wy0, 0.0), (wx1, wy1, 0.0), (wx1, wy1, 3.0), (wx0, wy0, 3.0),
+                            (u_acc, 0.0), (u_next, 0.0), (u_next, 1.5), (u_acc, 1.5),
+                            cur_vn,
+                        )
+                    )
             u_acc = u_next
 
     with open(obj_path, "w", encoding="utf-8") as of:
@@ -238,26 +306,37 @@ def build_architectural_obj(x, y, z, obj_path, mtl_path, preview_path):
         of.write("\n".join(floor_faces) + "\n\n")
         of.write("o Walls\ng Walls\nusemtl Wall_Mat\n")
         of.write("\n".join(wall_faces) + "\n\n")
+        if glass_faces:
+            of.write("o GlassPartitions\ng GlassPartitions\nusemtl Glass_Mat\n")
+            of.write("\n".join(glass_faces) + "\n\n")
         of.write("o Ceiling\ng Ceiling\nusemtl Ceiling_Mat\n")
         of.write("\n".join(ceiling_faces) + "\n")
 
-    # Render preview image (flip Y vertically so orientation matches standard plan view)
+    # Render color-coded preview image (flip Y vertically so orientation matches standard plan view)
     vis = np.full((H, W, 3), 20, dtype=np.uint8)
     vis[clean_occ > 0] = (128, 82, 48)  # BGR slate-blue floor footprint
-    vis[wall_bin > 0] = (110, 110, 110)  # BGR faint wall grid
-    for poly in wall_polys:
-        cv2.polylines(vis, [poly.reshape(-1, 1, 2)], isClosed=True, color=(40, 175, 255), thickness=2, lineType=cv2.LINE_AA)
+    vis[wall_bin > 0] = (95, 95, 95)    # BGR faint upper-wall grid
+    for p0, p1 in wall_segs_px:
+        cv2.line(vis, p0, p1, color=(40, 175, 255), thickness=2, lineType=cv2.LINE_AA)   # orange solid walls
+    for p0, p1 in glass_segs_px:
+        cv2.line(vis, p0, p1, color=(255, 230, 40), thickness=2, lineType=cv2.LINE_AA)   # cyan glass partitions
+    for p0, p1 in door_segs_px:
+        cv2.line(vis, p0, p1, color=(80, 240, 80), thickness=2, lineType=cv2.LINE_AA)    # green open doorway transoms
     vis = np.flipud(vis)
 
     os.makedirs(os.path.dirname(preview_path), exist_ok=True)
     cv2.imwrite(preview_path, vis)
 
     total_verts = len(v_lines)
-    total_faces = len(floor_faces) + len(wall_faces) + len(ceiling_faces)
+    total_faces = len(floor_faces) + len(wall_faces) + len(glass_faces) + len(ceiling_faces)
     return {
         "contours": len(wall_polys),
+        "solid_wall_segs": solid_seg_count,
+        "glass_partition_segs": glass_seg_count,
+        "open_door_transom_segs": door_seg_count,
         "floor_tris": len(floor_faces),
         "wall_tris": len(wall_faces),
+        "glass_tris": len(glass_faces),
         "ceiling_tris": len(ceiling_faces),
         "total_verts": total_verts,
         "total_faces": total_faces,
