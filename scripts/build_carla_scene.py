@@ -1,0 +1,227 @@
+import os
+import bpy
+from mathutils import Vector
+
+OBJ_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_building.obj"
+TEX_DIR = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\textures"
+BLEND_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_carla.blend"
+FBX_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_carla.fbx"
+RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_corridor_render.png"
+
+
+def load_image(filename, colorspace="sRGB"):
+    path = os.path.join(TEX_DIR, filename)
+    img = bpy.data.images.load(path, check_existing=True)
+    img.colorspace_settings.name = colorspace
+    return img
+
+
+def setup_material(mat_name, albedo_file, roughness_file=None, roughness_val=0.5, emission_file=None, emission_strength=0.0):
+    mat = bpy.data.materials.get(mat_name)
+    if mat is None:
+        mat = bpy.data.materials.new(name=mat_name)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    nodes.clear()
+
+    out = nodes.new("ShaderNodeOutputMaterial")
+    out.location = (400, 0)
+
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (100, 0)
+    links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    tex_coord = nodes.new("ShaderNodeTexCoord")
+    tex_coord.location = (-550, 0)
+
+    alb_node = nodes.new("ShaderNodeTexImage")
+    alb_node.location = (-250, 200)
+    alb_node.image = load_image(albedo_file, "sRGB")
+    links.new(tex_coord.outputs["UV"], alb_node.inputs["Vector"])
+    links.new(alb_node.outputs["Color"], bsdf.inputs["Base Color"])
+
+    if roughness_file:
+        r_node = nodes.new("ShaderNodeTexImage")
+        r_node.location = (-250, -80)
+        r_node.image = load_image(roughness_file, "Non-Color")
+        links.new(tex_coord.outputs["UV"], r_node.inputs["Vector"])
+        links.new(r_node.outputs["Color"], bsdf.inputs["Roughness"])
+    else:
+        bsdf.inputs["Roughness"].default_value = roughness_val
+
+    if emission_file and emission_strength > 0.0:
+        e_node = nodes.new("ShaderNodeTexImage")
+        e_node.location = (-250, -340)
+        e_node.image = load_image(emission_file, "sRGB")
+        links.new(tex_coord.outputs["UV"], e_node.inputs["Vector"])
+        links.new(e_node.outputs["Color"], bsdf.inputs["Emission Color"])
+        bsdf.inputs["Emission Strength"].default_value = emission_strength
+
+    return mat
+
+
+def add_area_light(name, loc, energy=200.0, size_x=0.6, size_y=1.6, rot_z=0.0):
+    ldata = bpy.data.lights.new(name=name, type="AREA")
+    ldata.energy = energy
+    ldata.color = (1.0, 0.96, 0.90)
+    ldata.shape = "RECTANGLE"
+    ldata.size = size_x
+    ldata.size_y = size_y
+    lobj = bpy.data.objects.new(name=name, object_data=ldata)
+    lobj.location = loc
+    lobj.rotation_euler = (0.0, 0.0, rot_z)
+    bpy.context.scene.collection.objects.link(lobj)
+    return lobj
+
+
+def main():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+
+    # Import architectural OBJ preserving (X, Y, Z) with +Z up
+    bpy.ops.wm.obj_import(filepath=OBJ_PATH, forward_axis="Y", up_axis="Z")
+
+    walls = bpy.data.objects.get("Walls")
+    floor = bpy.data.objects.get("Floor")
+    ceiling = bpy.data.objects.get("Ceiling")
+    assert walls and floor and ceiling, f"Missing expected objects: {[o.name for o in bpy.data.objects]}"
+
+    # Normalize Wall UV.y from [0, 1.5] -> [0, 1.0] across Z = 0..3 m
+    if walls.data.uv_layers.active:
+        for loop_uv in walls.data.uv_layers.active.data:
+            loop_uv.uv.y = loop_uv.uv.y / 1.5
+
+    # Solidify Walls so both sides render cleanly in CARLA / Unreal Engine
+    bpy.ops.object.select_all(action="DESELECT")
+    walls.select_set(True)
+    bpy.context.view_layer.objects.active = walls
+    mod = walls.modifiers.new(name="WallThickness", type="SOLIDIFY")
+    mod.thickness = 0.06
+    mod.offset = 0.0
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+
+    # Setup PBR Materials
+    floor_mat = setup_material("Floor_Mat", "floor_terrazzo_albedo.png", "floor_terrazzo_roughness.png")
+    wall_mat = setup_material("Wall_Mat", "wall_corridor_albedo.png", "wall_corridor_roughness.png")
+    ceiling_mat = setup_material(
+        "Ceiling_Mat",
+        "ceiling_grid_albedo.png",
+        roughness_val=0.75,
+        emission_file="ceiling_grid_emission.png",
+        emission_strength=2.2,
+    )
+
+    floor.data.materials.clear()
+    floor.data.materials.append(floor_mat)
+    walls.data.materials.clear()
+    walls.data.materials.append(wall_mat)
+    ceiling.data.materials.clear()
+    ceiling.data.materials.append(ceiling_mat)
+
+    # Distribute warm-white corridor and lab ceiling lights using floor occupancy clusters
+    fl_pts = [(v.co.x, v.co.y) for v in floor.data.vertices]
+    light_idx = 0
+
+    def has_floor_near(px, py, r=1.5):
+        r2 = r * r
+        for vx, vy in fl_pts:
+            if (vx - px) ** 2 + (vy - py) ** 2 <= r2:
+                return True
+        return False
+
+    # Left corridor (-26.65, Y in -14..15)
+    for y in (-14.0, -9.0, -4.0, 1.0, 6.0, 11.0, 15.0):
+        if has_floor_near(-26.65, y):
+            light_idx += 1
+            add_area_light(f"Light_Left_{light_idx}", (-26.65, y, 2.85), energy=220.0, size_x=0.6, size_y=1.8)
+
+    # Top corridor (Y = 10.5, X in -22..8)
+    for x in (-22.0, -17.0, -12.0, -7.0, -2.0, 3.0, 8.0):
+        # Pick median Y near x if floor exists
+        near_y = [vy for vx, vy in fl_pts if abs(vx - x) < 1.5 and 6.5 <= vy <= 15.5]
+        if near_y:
+            cy = sorted(near_y)[len(near_y) // 2]
+            light_idx += 1
+            add_area_light(f"Light_Top_{light_idx}", (x, cy, 2.85), energy=220.0, size_x=1.8, size_y=0.6)
+
+    # Right corridor (X ~ 9.2, Y in -12..14)
+    for y in (-12.0, -6.0, 0.0, 5.0, 10.0, 14.0):
+        near_x = [vx for vx, vy in fl_pts if abs(vy - y) < 1.5 and 5.0 <= vx <= 12.5]
+        if near_x:
+            cx = sorted(near_x)[len(near_x) // 2]
+            light_idx += 1
+            add_area_light(f"Light_Right_{light_idx}", (cx, y, 2.85), energy=220.0, size_x=0.6, size_y=1.8)
+
+    # Bottom-right lab room
+    for lx, ly in ((4.5, -15.5), (8.5, -15.5), (4.5, -19.5), (8.5, -19.5)):
+        if has_floor_near(lx, ly):
+            light_idx += 1
+            add_area_light(f"Light_Lab_{light_idx}", (lx, ly, 2.85), energy=240.0, size_x=0.8, size_y=1.6)
+
+    print(f"Placed {light_idx} corridor/lab AREA lights.")
+
+    # Subtle ambient world background
+    world = bpy.data.worlds.new("CorridorWorld")
+    scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs["Color"].default_value = (0.18, 0.18, 0.20, 1.0)
+        bg.inputs["Strength"].default_value = 0.25
+
+    # Camera looking straight down the Left Corridor (+Y direction)
+    cam_data = bpy.data.cameras.new(name="CorridorCam")
+    cam_data.lens = 26.0
+    cam_data.clip_start = 0.1
+    cam_data.clip_end = 200.0
+    cam_obj = bpy.data.objects.new(name="CorridorCam", object_data=cam_data)
+    cam_pos = Vector((-26.65, -13.5, 1.30))
+    cam_target = Vector((-26.65, 8.0, 1.35))
+    cam_obj.location = cam_pos
+    cam_obj.rotation_euler = (cam_target - cam_pos).to_track_quat("-Z", "Y").to_euler()
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+    # Pack generated textures inside .blend
+    bpy.ops.file.pack_all()
+
+    # Cycles CPU render preview
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 24
+    scene.cycles.use_denoising = True
+    scene.cycles.max_bounces = 4
+    scene.cycles.diffuse_bounces = 2
+    scene.cycles.glossy_bounces = 2
+    scene.render.resolution_x = 1280
+    scene.render.resolution_y = 720
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.filepath = RENDER_PATH
+
+    os.makedirs(os.path.dirname(RENDER_PATH), exist_ok=True)
+    bpy.ops.render.render(write_still=True)
+    print(f"Saved render: {RENDER_PATH}")
+
+    # Save .blend and export CARLA .fbx with embedded textures
+    bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
+    print(f"Saved blend: {BLEND_PATH}")
+
+    bpy.ops.export_scene.fbx(
+        filepath=FBX_PATH,
+        use_selection=False,
+        global_scale=1.0,
+        apply_unit_scale=True,
+        apply_scale_options="FBX_SCALE_ALL",
+        axis_forward="-Y",
+        axis_up="Z",
+        mesh_smooth_type="FACE",
+        path_mode="COPY",
+        embed_textures=True,
+    )
+    print(f"Exported FBX: {FBX_PATH}")
+
+
+if __name__ == "__main__":
+    main()

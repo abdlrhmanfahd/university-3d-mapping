@@ -54,6 +54,12 @@ Captured frames in `docs/reference_frames/` serve as PBR material references for
 
 ![Reference Corridor Frame](docs/reference_frames/frame_01_frame_00450.jpg)
 
+### 4. Blender PBR Scene & CARLA FBX Export (`session1_carla.fbx`)
+- **Textures (`scripts/generate_textures.py`):** 1024×1024 seamless PBR maps matched to the reference camera photos (polished speckled terrazzo tiles + roughness map, two-tone beige lower stone wainscoting + matte off-white upper walls + roughness map, acoustic ceiling grid + emissive LED strips).
+- **Blender 5.3 Headless Scene (`scripts/build_carla_scene.py`):** Solidifies walls (`6 cm` thickness for zero back-face culling), distributes `22` warm-white corridor/lab `AREA` lights, packs textures, renders a `1280×720` Cycles preview, and exports `session1_carla.blend` (`3.62 MB`) + `session1_carla.fbx` (`3.66 MB`, embedded textures, `1 unit = 1 m`) ready for CARLA / Unreal Engine import.
+
+![Blender Cycles Corridor Render](docs/images/blender_corridor_render.png)
+
 ## Repository Structure
 
 ```text
@@ -64,9 +70,11 @@ Captured frames in `docs/reference_frames/` serve as PBR material references for
 │   └── intrinsics.yaml             # CSI front fisheye camera intrinsics (1640×1232)
 ├── scripts/
 │   ├── level_pcd_hq.py             # Memory-mapped RANSAC/SVD leveling & colorization
-│   └── prepare_carla_layers.py     # Layer splitting (Floor/Walls/Ceiling) & OBJ mesh builder
+│   ├── prepare_carla_layers.py     # Layer splitting (Floor/Walls/Ceiling) & OBJ mesh builder
+│   ├── generate_textures.py        # Seamless PBR texture generator matching QCar2 photos
+│   └── build_carla_scene.py        # Headless Blender 5.3 PBR setup, lighting, render & FBX export
 └── docs/
-    ├── images/                     # Point cloud & architectural mesh verification renders
+    ├── images/                     # Point cloud, mesh, and Blender Cycles renders
     └── reference_frames/           # Evenly sampled QCar2 camera frames for PBR texturing
 ```
 
@@ -83,6 +91,10 @@ Start-Process "C:\Program Files\CloudCompare\CloudCompare.exe" `
 
 # 3. Split Floor/Walls/Ceiling PLY layers and export architectural OBJ mesh
 python scripts/prepare_carla_layers.py
+
+# 4. Generate PBR textures and build Blender scene + CARLA FBX export
+python scripts/generate_textures.py
+& "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python scripts/build_carla_scene.py
 ```
 
 *Note: Large binary datasets (`*.db3`, `*.pcd`, `*.ply`, `*.bin`, `*.obj`, `*.fbx`) are excluded via `.gitignore`.*
