@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OpenDRIVE>
+  <header revMajor="1" revMinor="4" name="UniversityFloor1" version="1.00" north="18.0" south="-24.0" east="15.0" west="-35.0"/>
+  <road name="Left_Corridor" length="24.0000" id="1" junction="-1">
+    <link>
+      <successor elementType="road" elementId="2" contactPoint="start"/>
+    </link>
+    <type s="0.0000" type="town"/>
+    <planView>
+      <geometry s="0.0000" x="-26.6500" y="-15.0000" hdg="1.57079633" length="24.0000">
+        <line/>
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0.0000" a="0.0000" b="0.0000" c="0.0000" d="0.0000"/>
+    </elevationProfile>
+    <lateralProfile/>
+    <lanes>
+      <laneOffset s="0.0000" a="1.3000" b="0.0000" c="0.0000" d="0.0000"/>
+      <laneSection s="0.0000">
+        <center>
+          <lane id="0" type="none" level="false">
+            <roadMark sOffset="0.0" type="none" weight="standard" color="standard" width="0.10" laneChange="none"/>
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving" level="false">
+            <link/>
+            <width sOffset="0.0" a="2.6000" b="0.0" c="0.0" d="0.0"/>
+            <roadMark sOffset="0.0" type="none" weight="standard" color="standard" width="0.10" laneChange="both"/>
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Top_Corridor" length="35.8500" id="2" junction="-1">
+    <link>
+      <predecessor elementType="road" elementId="1" contactPoint="end"/>
+      <successor elementType="road" elementId="3" contactPoint="start"/>
+    </link>
+    <type s="0.0000" type="town"/>
+    <planView>
+      <geometry s="0.0000" x="-26.6500" y="9.0000" hdg="0.00000000" length="35.8500">
+        <line/>
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0.0000" a="0.0000" b="0.0000" c="0.0000" d="0.0000"/>
+    </elevationProfile>
+    <lateralProfile/>
+    <lanes>
+      <laneOffset s="0.0000" a="1.3000" b="0.0000" c="0.0000" d="0.0000"/>
+      <laneSection s="0.0000">
+        <center>
+          <lane id="0" type="none" level="false">
+            <roadMark sOffset="0.0" type="none" weight="standard" color="standard" width="0.10" laneChange="none"/>
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving" level="false">
+            <link/>
+            <width sOffset="0.0" a="2.6000" b="0.0" c="0.0" d="0.0"/>
+            <roadMark sOffset="0.0" type="none" weight="standard" color="standard" width="0.10" laneChange="both"/>
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Right_Corridor" length="23.0000" id="3" junction="-1">
+    <link>
+      <predecessor elementType="road" elementId="2" contactPoint="end"/>
+    </link>
+    <type s="0.0000" type="town"/>
+    <planView>
+      <geometry s="0.0000" x="9.2000" y="9.0000" hdg="-1.57079633" length="23.0000">
+        <line/>
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0.0000" a="0.0000" b="0.0000" c="0.0000" d="0.0000"/>
+    </elevationProfile>
+    <lateralProfile/>
+    <lanes>
+      <laneOffset s="0.0000" a="1.3000" b="0.0000" c="0.0000" d="0.0000"/>
+      <laneSection s="0.0000">
+        <center>
+          <lane id="0" type="none" level="false">
+            <roadMark sOffset="0.0" type="none" weight="standard" color="standard" width="0.10" laneChange="none"/>
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving" level="false">
+            <link/>
+            <width sOffset="0.0" a="2.6000" b="0.0" c="0.0" d="0.0"/>
+            <roadMark sOffset="0.0" type="none" weight="standard" color="standard" width="0.10" laneChange="both"/>
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+</OpenDRIVE>

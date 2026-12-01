@@ -1,0 +1,11 @@
+{
+  "maps": [
+    {
+      "name": "UniversityFloor1",
+      "source": "./session1_carla.fbx",
+      "use_carla_materials": false,
+      "xodr": "./session1_corridors.xodr"
+    }
+  ],
+  "props": []
+}
