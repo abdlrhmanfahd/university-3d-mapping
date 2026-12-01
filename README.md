@@ -73,6 +73,7 @@ Captured frames in `docs/reference_frames/` serve as PBR material references for
 
 ![6-DoF LiDAR-Camera Projection Verification](docs/images/calib_projection_check.png)
 ![Fused True-Color Point Cloud](docs/images/rgb_fused_preview.png)
+![3D Semantic Point Cloud](docs/images/semantic_3d_preview.png)
 
 ## Repository Structure
 
