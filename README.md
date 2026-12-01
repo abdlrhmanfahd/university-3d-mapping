@@ -66,10 +66,20 @@ Captured frames in `docs/reference_frames/` serve as PBR material references for
 | :---: | :---: | :---: |
 | ![Blender Cycles Corridor Render](docs/images/blender_corridor_render.png) | ![Blender Cycles Fire Door Render](docs/images/blender_fire_door_render.png) | ![Blender Cycles Glass Door Render](docs/images/blender_glass_doors_render.png) |
 
+### 5. Stage A & Stage B — 6-DoF LiDAR-Camera Semantic Fusion (`Mask2Former` → 3D)
+- **Stage A — Verified 6-DoF Sensor Projection (`scripts/fuse_lidar_camera.py`):** Projects the 1.06M-point cloud into the 363 raw `1640×1232` fisheye camera frames using `calib/calib_final.json` and Z-buffer occlusion handling (`1,060,740 / 1,064,148` points = `99.7%` true-color RGB coverage).
+- **Stage B — 2D Semantic Segmentation on Colab + 3D Voting (`notebooks/stage_b_semantic_segmentation.ipynb` + `scripts/fuse_semantic_3d.py`):** Runs `facebook/mask2former-swin-large-ade-semantic` on the raw 2D camera images (never on sparse point renders!), projects 9 semantic classes (`wall`, `floor`, `ceiling`, `door`, `glass`, `table`, `chair`, `person` dynamic filter) back into 3D, strips walking-person points, and extracts 3D object bounding boxes (`semantic_objects.json`).
+  - 🚀 **Open Stage B Notebook in Google Colab:** https://colab.research.google.com/github/abdlrhmanfahd/university-3d-mapping/blob/main/notebooks/stage_b_semantic_segmentation.ipynb
+
+![6-DoF LiDAR-Camera Projection Verification](docs/images/calib_projection_check.png)
+![Fused True-Color Point Cloud](docs/images/rgb_fused_preview.png)
+
 ## Repository Structure
 
 ```text
 ├── WORKFLOW.md                     # 6-stage Camera+LiDAR verified SOP (zero guesswork)
+├── notebooks/
+│   └── stage_b_semantic_segmentation.ipynb  # Colab T4 GPU Mask2Former segmentation on 363 raw frames
 ├── config/
 │   ├── mid360_hq.yaml              # Stable FAST-LIO2 configuration (0.5/0.5 + dense 10 Hz)
 │   └── session1_features.json      # Camera-verified glass, fire door & clearance zones
@@ -80,10 +90,12 @@ Captured frames in `docs/reference_frames/` serve as PBR material references for
 │   ├── level_pcd_hq.py             # Memory-mapped RANSAC/SVD leveling & colorization
 │   ├── sync_trajectory_frames.py   # Transforms FAST-LIO2 trajectory & syncs camera frames
 │   ├── prepare_carla_layers.py     # Layer splitting (Floor/Walls/Doors/Glass/Ceiling) & OBJ mesh
+│   ├── fuse_lidar_camera.py        # Verified 6-DoF Z-buffered LiDAR-Camera RGB fusion
+│   ├── fuse_semantic_3d.py         # Multi-view 3D semantic voting, dynamic filtering & 3D object boxes
 │   ├── generate_textures.py        # Seamless PBR texture generator matching QCar2 photos
 │   └── build_carla_scene.py        # Headless Blender 5.3 PBR setup, lighting, 3 renders & FBX export
 └── docs/
-    ├── images/                     # Trajectory map, mesh preview, and Blender Cycles renders
+    ├── images/                     # Trajectory map, mesh preview, and Blender/Semantic renders
     └── reference_frames/           # Evenly sampled QCar2 camera frames for PBR texturing
 ```
 
@@ -101,12 +113,16 @@ Start-Process "C:\Program Files\CloudCompare\CloudCompare.exe" `
   -ArgumentList '-SILENT -NO_TIMESTAMP -O "C:\Users\bodya\Studio\unfold\sessions\session1_map_hq_leveled.ply" -SS SPATIAL 0.04 -SOR 12 2.0 -C_EXPORT_FMT PLY -PLY_EXPORT_FMT BINARY_LE -SAVE_CLOUDS FILE "C:\Users\bodya\Studio\unfold\sessions\session1_clean_4cm.ply"' `
   -Wait
 
-# 4. Split Floor/Walls/Ceiling PLY layers and export verified architectural OBJ mesh
-python scripts/prepare_carla_layers.py
+# 4. Stage A: Verify 6-DoF calibration & build 99.7%-colored RGB point cloud
+python scripts/fuse_lidar_camera.py
 
-# 5. Generate PBR textures and build Blender scene + 3 Cycles renders + CARLA FBX export
+# 5. Stage B: After downloading session1_semantic_masks.zip from Colab, fuse 3D semantics & extract objects
+python scripts/fuse_semantic_3d.py
+
+# 6. Split layers and export verified architectural OBJ mesh + Blender PBR + CARLA FBX
+python scripts/prepare_carla_layers.py
 python scripts/generate_textures.py
 & "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe" --background --python scripts/build_carla_scene.py
 ```
 
-*Note: Large binary datasets (`*.db3`, `*.pcd`, `*.ply`, `*.bin`, `*.obj`, `*.fbx`) are excluded via `.gitignore`.*
+*Note: Large binary datasets (`*.db3`, `*.pcd`, `*.ply`, `*.bin`, `*.obj`, `*.fbx`, `*.zip`) are excluded via `.gitignore`.*
