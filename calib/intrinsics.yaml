@@ -1,0 +1,20 @@
+# csi_front intrinsic calibration (2026-10-07 10:20)
+# Model: fisheye / equidistant (Kannala-Brandt), OpenCV cv2.fisheye
+camera_name: csi_front
+model: equidistant
+image_width: 1640
+image_height: 1232
+fx: 783.101571
+fy: 785.745630
+cx: 806.602683
+cy: 622.113270
+k1: -0.032016
+k2: -0.007529
+k3: 0.003232
+k4: -0.001503
+rms_reprojection_error_px: 0.3357
+images_used: 100
+board: 9 x 6 inner corners, square 0.02917 m
+# One line for later tools: fx,fy,cx,cy and k1,k2,k3,k4
+intrinsics_csv: "783.101571,785.745630,806.602683,622.113270"
+distortion_csv: "-0.032016,-0.007529,0.003232,-0.001503"

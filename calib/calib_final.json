@@ -1,0 +1,49 @@
+{
+  "camera": {
+    "camera_model": "fisheye",
+    "distortion_coeffs": [
+      -0.03202,
+      -0.00753,
+      0.00323,
+      -0.0015
+    ],
+    "intrinsics": [
+      783.1,
+      785.75,
+      806.6,
+      622.11
+    ]
+  },
+  "meta": {
+    "bag_names": [
+      "lidarcam_30_1",
+      "lidarcam_30_2",
+      "lidarcam_30_3"
+    ],
+    "camera_info_topic": "",
+    "data_path": "/data/lidarcam_30",
+    "image_topic": "/csi_front/image_raw/compressed",
+    "intensity_channel": "intensity",
+    "points_topic": "/livox/lidar"
+  },
+  "results": {
+    "T_lidar_camera": [
+      0.2887,
+      -0.0025,
+      -0.0669,
+      -0.3635239526849002,
+      0.35650221354896494,
+      -0.615848003666494,
+      0.6012385083633855
+    ],
+    "init_T_lidar_camera": [
+      0.28026312589645386,
+      -0.007172578480094671,
+      -0.07407449930906296,
+      -0.36410297304518957,
+      0.35691498865157945,
+      -0.6134571814385634,
+      0.6030845677680333
+    ]
+  }
+}

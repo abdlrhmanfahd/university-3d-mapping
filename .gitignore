@@ -1,0 +1,15 @@
+# Large binary sensor bags, point clouds, and exported meshes
+*.db3
+*.pcd
+*.ply
+*.bin
+*.obj
+*.mtl
+*.fbx
+
+# Python / OS artifacts
+__pycache__/
+*.pyc
+Thumbs.db
+.DS_Store
+desktop.ini
