@@ -38,7 +38,12 @@ Blender PBR Materials (using docs/reference_frames/) → CARLA (.fbx)
 
 ## Visual Results
 
-### 1. Leveled 21.5M-Point Cloud (`Session_1`)
+### 1. Live FAST-LIO2 SLAM (RViz), CloudCompare EDL & Leveled 21.5M-Point Cloud (`Session_1`)
+
+| RViz Live FAST-LIO2 SLAM (`t = 113.5 s`) | RViz Full Corridor Loop (`t = 206.9 s`) | CloudCompare v2.13.2 EDL Inspection |
+| :---: | :---: | :---: |
+| ![RViz Midrun](docs/images/rviz_fastlio_mapping_midrun.png) | ![RViz Full Loop](docs/images/rviz_fastlio_mapping_full_loop.png) | ![CloudCompare EDL View](docs/images/cloudcompare_leveled_edl_view.png) |
+
 ![Leveled 21.5M Point Cloud Top and Side View](docs/images/session1_hq_preview.png)
 
 ### 2. Clean Architectural Floorplan, Trajectory Sync & Verified Features (`session1_building.obj`)
