@@ -99,17 +99,16 @@ Comparing the raw LiDAR point cloud of the final lab (`95,247` points showing be
 | :---: | :---: | :---: |
 | ![Semantic Lab Render 1](docs/images/blender_lab_semantic_render.png) | ![Semantic Lab Render 2](docs/images/blender_lab_angle2.png) | ![Semantic Lab Render 3](docs/images/blender_lab_angle3.png) |
 
-### 7. CARLA 0.9.15 Cloud GPU Build, Map Packaging & Simulation (`UniversityFloor1`)
-Everything needed to import and drive inside **CARLA 0.9.15** on Linux GPU hardware is verified end-to-end and bundled in [`carla/`](carla/SERVER_SETUP.md) (`UniversityFloor1_CARLA_Package.zip`, `3.60 MB`):
-- **Cloud Build & Cooking (Runpod Secure Cloud — NVIDIA A40 `46 GB` VRAM):** Built Unreal Engine `4.26` (`carla` branch) and CARLA `0.9.15` from source, imported `session1_carla.fbx` + `session1_corridors.xodr` (`OpenDRIVE 1.4`, 3 linked indoor corridor roads with `2.6 m` lane width), and cooked the portable standalone map archive **`UniversityFloor1.tar.gz` (`214.66 MB`, 0 errors)**.
-- **Headless Vulkan Simulation & Multi-Sensor Capture:** Spawned a compact vehicle (`vehicle.micro.microlino`) in synchronous CARLA (`20 Hz`, headless Vulkan EGL) along `240` smooth trajectory poses (`176.8 m` across all corridor wings and final lab), capturing `1280×720` **Front RGB**, `1280×720` **Third-Person Chase Cam**, and **32-channel ray-cast LiDAR** (`526,660` accumulated 3D points) to produce `carla_university_drive.mp4` (`5.16 MB`) and the 4-panel showcase below.
-- **Portable Map Usage (Prebuilt CARLA `0.9.15`):** Place `UniversityFloor1.tar.gz` into your CARLA `Import/` folder and run `./ImportAssets.sh`, then launch CARLA with `/Game/UniversityFloor1/Maps/UniversityFloor1/UniversityFloor1` (`carla_drive_test.py` or `--xodr-only` fallback). See [`carla/SERVER_SETUP.md`](carla/SERVER_SETUP.md).
+### 7. Autonomous Navigation Video (`Quanser QCar 2`) & CARLA 0.9.15 Packaging (`UniversityFloor1`)
+Everything needed to import and simulate inside **CARLA 0.9.15** on Linux GPU hardware is packaged under [`carla/`](carla/SERVER_SETUP.md) (`UniversityFloor1_CARLA_Package.zip`, `3.60 MB`), complemented by a photorealistic **Blender Cycles GPU (`OptiX`)** autonomous navigation showcase featuring the official **Quanser QCar 2** (`quanser/qcar2_autoware` `qcar.dae`):
+- **Photorealistic QCar 2 1080p Autonomous Tour (`qcar2_university_drive.mp4`, `26.52 MB`):** Rendered `288` frames (`1920×1080`, `24 fps`) at real QCar 2 scale (`0.50 m`) along the `176.8 m` leveled trajectory with ray-cast wall-clearance chase camera, `25` warm ceiling lights, polished terrazzo reflections, and a live HUD displaying **Pose**, **Heading**, **Livox Mid-360S 2D LiDAR BEV hits**, and path progress.
+- **Portable CARLA 0.9.15 Map Archive (`UniversityFloor1.tar.gz`, `214.66 MB`):** Built UE `4.26` (`carla` branch) + CARLA `0.9.15` from source on Runpod (`NVIDIA A40`), imported `session1_carla.fbx` + `session1_corridors.xodr` (`OpenDRIVE 1.4`), and cooked with `0` errors. Drop `UniversityFloor1.tar.gz` into CARLA's `Import/` folder and run `./ImportAssets.sh`. See [`carla/SERVER_SETUP.md`](carla/SERVER_SETUP.md).
 
-![CARLA 0.9.15 UniversityFloor1 Multi-Sensor Showcase](docs/images/carla_university_showcase.png)
+![UniversityFloor1 Quanser QCar 2 Autonomous Navigation Showcase](docs/images/carla_university_showcase.png)
 
-| Front RGB Camera — Main Corridor | Third-Person Chase Cam — Ego Vehicle (`microlino`) |
+| QCar 2 — Main Corridor Chase & Live 2D LiDAR HUD | QCar 2 — Corridor Return & Ceiling Lighting Reflection |
 | :---: | :---: |
-| ![CARLA Front RGB Corridor](docs/images/carla_front_corridor.png) | ![CARLA Chase Cam Corridor](docs/images/carla_chase_corridor.png) |
+| ![QCar 2 Corridor Chase](docs/images/qcar2_corridor_chase.png) | ![QCar 2 Corridor Turn](docs/images/qcar2_corridor_turn.png) |
 
 ## Repository Structure
 
