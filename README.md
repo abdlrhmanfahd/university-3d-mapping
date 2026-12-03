@@ -100,9 +100,22 @@ Comparing the raw LiDAR point cloud of the final lab (`95,247` points showing be
 | ![Semantic Lab Render 1](docs/images/blender_lab_semantic_render.png) | ![Semantic Lab Render 2](docs/images/blender_lab_angle2.png) | ![Semantic Lab Render 3](docs/images/blender_lab_angle3.png) |
 
 ### 7. Autonomous Navigation Video (`Quanser QCar 2`) & CARLA 0.9.15 Packaging (`UniversityFloor1`)
-Everything needed to import and simulate inside **CARLA 0.9.15** on Linux GPU hardware is packaged under [`carla/`](carla/SERVER_SETUP.md) (`UniversityFloor1_CARLA_Package.zip`, `3.60 MB`), complemented by a photorealistic **Blender Cycles GPU (`OptiX`)** autonomous navigation showcase featuring the official **Quanser QCar 2** (`quanser/qcar2_autoware` `qcar.dae`):
-- **Photorealistic QCar 2 1080p Autonomous Tour (`qcar2_university_drive.mp4`, `26.52 MB`):** Rendered `288` frames (`1920×1080`, `24 fps`) at real QCar 2 scale (`0.50 m`) along the `176.8 m` leveled trajectory with ray-cast wall-clearance chase camera, `25` warm ceiling lights, polished terrazzo reflections, and a live HUD displaying **Pose**, **Heading**, **Livox Mid-360S 2D LiDAR BEV hits**, and path progress.
-- **Portable CARLA 0.9.15 Map Archive (`UniversityFloor1.tar.gz`, `214.66 MB`):** Built UE `4.26` (`carla` branch) + CARLA `0.9.15` from source on Runpod (`NVIDIA A40`), imported `session1_carla.fbx` + `session1_corridors.xodr` (`OpenDRIVE 1.4`), and cooked with `0` errors. Drop `UniversityFloor1.tar.gz` into CARLA's `Import/` folder and run `./ImportAssets.sh`. See [`carla/SERVER_SETUP.md`](carla/SERVER_SETUP.md).
+Everything needed to import and drive inside **CARLA 0.9.15** on Linux/Docker GPU hardware is published on **[GitHub Release `v1.0`](https://github.com/abdlrhmanfahd/university-3d-mapping/releases/tag/v1.0)** alongside [`carla/`](carla/SERVER_SETUP.md), complemented by a photorealistic **Blender Cycles GPU (`OptiX`)** autonomous navigation showcase featuring the official **Quanser QCar 2** (`quanser/qcar2_autoware` `qcar.dae`):
+
+- **Direct Downloads ([Release `v1.0`](https://github.com/abdlrhmanfahd/university-3d-mapping/releases/tag/v1.0)):**
+  - 📦 **Cooked CARLA 0.9.15 Map (`214.66 MB`):** [`UniversityFloor1.tar.gz`](https://github.com/abdlrhmanfahd/university-3d-mapping/releases/download/v1.0/UniversityFloor1.tar.gz)
+  - 🎬 **1080p QCar 2 Autonomous Drive Video (`26.52 MB`):** [`qcar2_university_drive.mp4`](https://github.com/abdlrhmanfahd/university-3d-mapping/releases/download/v1.0/qcar2_university_drive.mp4)
+  - 📁 **Source FBX + OpenDRIVE Package (`3.60 MB`):** [`UniversityFloor1_CARLA_Package.zip`](https://github.com/abdlrhmanfahd/university-3d-mapping/releases/download/v1.0/UniversityFloor1_CARLA_Package.zip)
+- **Quick Start (CARLA `0.9.15` Linux / Docker):**
+  ```bash
+  # 1. Place UniversityFloor1.tar.gz inside CARLA's Import/ directory and import it
+  cp UniversityFloor1.tar.gz /path/to/CARLA_0.9.15/Import/
+  cd /path/to/CARLA_0.9.15 && ./ImportAssets.sh
+
+  # 2. Launch CARLA directly on UniversityFloor1 (free-fly WASD or run scripts/carla_drive_test.py)
+  ./CarlaUE4.sh /Game/UniversityFloor1/Maps/UniversityFloor1/UniversityFloor1
+  ```
+- **Photorealistic QCar 2 Simulation Highlights:** Rendered `288` frames (`1920×1080`, `24 fps`) at real QCar 2 scale (`0.50 m`) along the `176.8 m` leveled trajectory with ray-cast wall-clearance chase camera, `25` warm ceiling lights, polished terrazzo reflections, and a live HUD displaying **Pose**, **Heading**, **Livox Mid-360S 2D LiDAR BEV hits**, and path progress.
 
 ![UniversityFloor1 Quanser QCar 2 Autonomous Navigation Showcase](docs/images/carla_university_showcase.png)
 
