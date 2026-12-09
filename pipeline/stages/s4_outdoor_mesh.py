@@ -5,6 +5,8 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
+from scipy.spatial import ConvexHull
+from matplotlib.path import Path
 from pipeline.io_utils import load_ply
 from pipeline.stages.s3_outdoor_segment import lookup_dtm
 
@@ -187,17 +189,33 @@ def build_buildings_and_sidewalks(mb, sw_ply, bld_ply, dtm, xmin, ymin, cell, cf
             occ[gy, gx] = True
             np.maximum.at(z_max_g, (gy, gx), b_xyz[:, 2])
 
-            # Fill interior holes & bridge minor facade gaps so every building becomes a solid volume!
+            # Fill interior holes AND close partially-scanned street-facing buildings (typical of single-pass LiDAR)
             occ_closed = ndimage.binary_closing(occ, structure=np.ones((5, 5), dtype=bool), iterations=2)
             occ_solid = ndimage.binary_fill_holes(occ_closed)
             comp, n_comp = ndimage.label(occ_solid)
 
             for cid in range(1, n_comp + 1):
                 cmask = (comp == cid)
+                raw_pts = int(np.sum(cmask & occ))
                 if int(np.sum(cmask)) < b_min_cells:
                     continue
-                bld_count += 1
                 ys, xs = np.nonzero(cmask)
+                # If LiDAR only scanned 2-3 sides (open back -> binary_fill_holes stayed hollow), close via 2D ConvexHull
+                if len(ys) < 2.0 * raw_pts and len(ys) >= 6:
+                    pts_2d = np.column_stack([xs, ys]).astype(np.float64)
+                    try:
+                        hull = ConvexHull(pts_2d)
+                        hpath = Path(pts_2d[hull.vertices])
+                        gy0, gy1 = int(ys.min()), int(ys.max())
+                        gx0, gx1 = int(xs.min()), int(xs.max())
+                        gx_g, gy_g = np.meshgrid(np.arange(gx0, gx1 + 1), np.arange(gy0, gy1 + 1))
+                        grid_pts = np.column_stack([gx_g.ravel(), gy_g.ravel()])
+                        inside = hpath.contains_points(grid_pts, radius=0.5).reshape(gx_g.shape)
+                        cmask[gy0 : gy1 + 1, gx0 : gx1 + 1] |= inside
+                        ys, xs = np.nonzero(cmask)
+                    except Exception:
+                        pass
+                bld_count += 1
                 c_pts_mask = cmask & occ
                 z_vals = z_max_g[c_pts_mask]
                 cx_arr = bx0 + (xs + 0.5) * b_cell
