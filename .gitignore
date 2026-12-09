@@ -1,11 +1,17 @@
 # Large binary sensor bags, point clouds, and exported meshes
 *.db3
+*.mcap
 *.pcd
 *.ply
 *.bin
 *.obj
 *.mtl
 *.fbx
+*.blend
+*.blend1
+*.zip
+*.tar.gz
+runs/
 
 # Python / OS artifacts
 __pycache__/

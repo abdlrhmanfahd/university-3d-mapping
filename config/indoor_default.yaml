@@ -1,0 +1,50 @@
+# Automated Pipeline Configuration — Indoor University Building (QCar2 Corridor Mapping)
+mode: indoor
+
+paths:
+  cloudcompare_exe: "C:\\Program Files\\CloudCompare\\CloudCompare.exe"
+  blender_exe: "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe"
+
+slam:
+  docker_image: "ros:humble"
+  fastlio_config: "config/mid360_hq.yaml"
+  lid_topic: "/livox/lidar"
+  imu_topic: "/livox/imu"
+
+leveling:
+  enabled: true
+  method: "ransac_svd"
+  ransac_iters: 300
+  ransac_thresh: 0.15
+  center_xy: true
+  trim_outlier_quantile: 0.001
+
+denoise:
+  use_cloudcompare: true
+  voxel_size: 0.04
+  sor_k: 12
+  sor_std: 2.0
+
+indoor_mesh:
+  floor_z_max: 0.18
+  ceiling_z_min: 2.85
+  wall_slice_z_min: 2.00
+  wall_slice_z_max: 2.65
+  ceiling_z: 3.00
+  corridor_clear_radius: 0.65
+
+opendrive:
+  rev_major: 1
+  rev_minor: 4
+  lane_width: 2.6
+  num_lanes_right: 1
+  num_lanes_left: 0
+  min_segment_length: 3.0
+  simplify_max_error: 0.35
+  centerline_step: 1.5
+
+blender:
+  cycles_samples: 24
+  render_qa: true
+  qa_width: 1280
+  qa_height: 720

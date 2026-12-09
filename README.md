@@ -123,6 +123,24 @@ Everything needed to import and drive inside **CARLA 0.9.15** on Linux/Docker GP
 | :---: | :---: |
 | ![QCar 2 Corridor Chase](docs/images/qcar2_corridor_chase.png) | ![QCar 2 Corridor Turn](docs/images/qcar2_corridor_turn.png) |
 
+### 8. Automated Outdoor (KAU Campus) & Indoor Pipeline (`pipeline.py`)
+To turn any new raw outdoor **King Abdulaziz University (KAU)** or indoor scan (ROS 2 bag `.db3`/`.mcap` or prebuilt `.pcd`/`.ply`/`.las`) into a CARLA-ready FBX + OpenDRIVE `.xodr` + QA package in **one command**:
+
+```powershell
+# Prebuilt point cloud (.pcd / .ply / .las) -> Outdoor KAU CARLA 0.9.15 Package
+python pipeline.py `
+  --config config/kau_outdoor.yaml `
+  --input path\to\kau_scan.ply `
+  --trajectory path\to\trajectory.csv `
+  --run-name KAU_Campus_01
+
+# Raw ROS 2 Bag (.db3 / .mcap) -> Docker FAST-LIO2 SLAM -> CARLA Package
+python pipeline.py --config config/kau_outdoor.yaml --input path\to\ros2_bag_dir --run-name KAU_Campus_Bag
+```
+
+- **Modular Stages (`pipeline/stages/`):** `s0_slam` (Docker FAST-LIO2 passthrough/runner) → `s1_ingest_level` (RANSAC+SVD ground leveling preserving `origin_offset.json`) → `s2_denoise` (CloudCompare CLI or NumPy/SciPy SOR) → `s3_outdoor_segment` (morphological DTM + HAG terrain/road/sidewalk/building/vegetation segmentation + dynamic vehicle/pedestrian removal) → `s4_outdoor_mesh` (sloped road mesh, curb sidewalks, watertight arbitrary-footprint buildings, vegetation proxies) → `s5_opendrive` (auto-simplified sloped OpenDRIVE `1.4` `.xodr`) → `s6_blender_fbx` (Jeddah daylight PBR `.fbx` + QA renders + `_CARLA_Package.zip`) → `s7_qa_report` (`QA_REPORT.md`).
+- **End-to-End Verification (`scripts/make_synthetic_kau_test.py`):** Verified on a tilted curved-and-sloped `103,610`-point KAU test scan (detected `4.71°` tilt, filtered `1,004` dynamic corridor points, extracted all `4` buildings + `10` palm trees, generated `4` linked sloped OpenDRIVE roads, exported `4.81 MB` `.fbx` + `4.70 MB` `_CARLA_Package.zip`, and rendered Blender QA views).
+
 ## Repository Structure
 
 ```text

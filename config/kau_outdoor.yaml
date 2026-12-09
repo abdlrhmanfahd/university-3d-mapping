@@ -1,0 +1,66 @@
+# Automated Pipeline Configuration — King Abdulaziz University (KAU) Outdoor Campus
+mode: outdoor
+
+paths:
+  cloudcompare_exe: "C:\\Program Files\\CloudCompare\\CloudCompare.exe"
+  blender_exe: "C:\\Program Files\\Blender Foundation\\Blender 5.3\\blender.exe"
+
+slam:
+  docker_image: "ros:humble"
+  fastlio_config: "config/mid360_outdoor.yaml"
+  lid_topic: "/livox/lidar"
+  imu_topic: "/livox/imu"
+
+leveling:
+  enabled: true
+  method: "ransac_svd"
+  ransac_iters: 350
+  ransac_thresh: 0.25
+  center_xy: true
+  trim_outlier_quantile: 0.001
+
+denoise:
+  use_cloudcompare: true
+  voxel_size: 0.08
+  sor_k: 12
+  sor_std: 2.0
+
+outdoor_segment:
+  ground_cell_size: 1.0
+  ground_percentile: 5.0
+  ground_smooth_sigma: 1.2
+  road_hag_max: 0.14
+  sidewalk_hag_max: 0.45
+  building_min_hag: 2.2
+  building_cell_size: 0.5
+  building_min_area_cells: 16
+  building_fill_ratio_min: 0.35
+  filter_dynamic_corridor: true
+  corridor_clear_radius: 1.8
+  vegetation_cluster_eps: 1.8
+  vegetation_min_points: 25
+
+outdoor_mesh:
+  road_grid_step: 1.0
+  sidewalk_curb_height: 0.18
+  building_default_height: 8.0
+  building_max_height: 45.0
+  generate_vegetation_proxies: true
+
+opendrive:
+  rev_major: 1
+  rev_minor: 4
+  lane_width: 3.5
+  num_lanes_right: 1
+  num_lanes_left: 1
+  min_segment_length: 4.0
+  simplify_max_error: 0.45
+  centerline_step: 2.0
+
+blender:
+  cycles_samples: 24
+  render_qa: true
+  qa_width: 1280
+  qa_height: 720
+  sun_elevation_deg: 58.0
+  sun_azimuth_deg: 145.0
