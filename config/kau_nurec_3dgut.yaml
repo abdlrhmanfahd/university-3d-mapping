@@ -1,0 +1,68 @@
+# Automated Photorealistic CARLA NuRec / 3DGUT Pipeline Config (KAU Outdoor)
+mode: outdoor_nurec
+
+paths:
+  cloudcompare_exe: "C:\\Program Files\\CloudCompare\\CloudCompare.exe"
+
+calib:
+  calib_json: "calib/calib_final.json"
+  intrinsics_yaml: "calib/intrinsics.yaml"
+  img_time_offset: -0.0265
+
+slam:
+  docker_image: "ros:humble"
+  fastlio_config: "config/mid360_outdoor.yaml"
+  lid_topic: "/livox/lidar"
+  imu_topic: "/livox/imu"
+  image_topic: "/csi_front/image_raw/compressed"
+
+leveling:
+  enabled: true
+  method: "ransac_svd"
+  ransac_iters: 350
+  ransac_thresh: 0.25
+  center_xy: true
+  trim_outlier_quantile: 0.001
+
+denoise:
+  use_cloudcompare: true
+  voxel_size: 0.06
+  sor_k: 12
+  sor_std: 2.0
+
+nurec_export:
+  keyframe_min_dist_m: 0.45
+  keyframe_min_yaw_deg: 6.0
+  max_frames: 600
+  points3d_max_count: 250000
+  dynamic_mask_classes: ["car", "bus", "truck", "person", "bicycle", "motorcycle"]
+  qa_reproj_min_d: 0.40
+  qa_reproj_max_d: 35.0
+
+outdoor_segment:
+  ground_cell_size: 1.0
+  ground_percentile: 5.0
+  ground_smooth_sigma: 1.4
+  road_hag_max: 0.14
+  sidewalk_hag_max: 0.45
+  building_min_hag: 2.2
+  building_cell_size: 0.5
+  building_min_area_cells: 16
+  filter_dynamic_corridor: true
+  corridor_clear_radius: 1.8
+
+opendrive:
+  rev_major: 1
+  rev_minor: 4
+  lane_width: 3.5
+  num_lanes_right: 1
+  num_lanes_left: 1
+  min_segment_length: 4.0
+  simplify_max_error: 0.45
+  centerline_step: 2.0
+
+train_3dgut:
+  config_name: "apps/colmap_3dgut.yaml"
+  downsample_factor: 1
+  n_iterations: 30000
+  export_usd: true

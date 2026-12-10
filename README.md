@@ -141,6 +141,25 @@ python pipeline.py --config config/kau_outdoor.yaml --input path\to\ros2_bag_dir
 - **Modular Stages (`pipeline/stages/`):** `s0_slam` (Docker FAST-LIO2 passthrough/runner) → `s1_ingest_level` (RANSAC+SVD ground leveling preserving `origin_offset.json`) → `s2_denoise` (CloudCompare CLI or NumPy/SciPy SOR) → `s3_outdoor_segment` (morphological DTM + HAG terrain/road/sidewalk/building/vegetation segmentation + dynamic vehicle/pedestrian removal) → `s4_outdoor_mesh` (sloped road mesh, curb sidewalks, watertight arbitrary-footprint buildings, vegetation proxies) → `s5_opendrive` (auto-simplified sloped OpenDRIVE `1.4` `.xodr`) → `s6_blender_fbx` (Jeddah daylight PBR `.fbx` + QA renders + `_CARLA_Package.zip`) → `s7_qa_report` (`QA_REPORT.md`).
 - **End-to-End Verification (`scripts/make_synthetic_kau_test.py`):** Verified on a tilted curved-and-sloped `103,610`-point KAU test scan (detected `4.71°` tilt, filtered `1,004` dynamic corridor points, extracted all `4` buildings + `10` palm trees, generated `4` linked sloped OpenDRIVE roads, exported `4.81 MB` `.fbx` + `4.70 MB` `_CARLA_Package.zip`, and rendered Blender QA views).
 
+### 9. Photorealistic CARLA NuRec (`3DGUT` / 3DGS) Pipeline (`pipeline_nurec.py`)
+For photo-accurate **CARLA 0.10+ / 0.9.16 NVIDIA NuRec** simulation from real KAU street drives (`Livox Mid-360S` + `IMU` + `OPENCV_FISHEYE 1640×1232`):
+
+```powershell
+# Export metric 6-DoF Fisheye 3DGUT dataset + OpenDRIVE .xodr + Runpod training script
+python pipeline_nurec.py `
+  --config config/kau_nurec_3dgut.yaml `
+  --cloud path\to\kau_scan.pcd `
+  --mat-pre path\to\mat_pre.txt `
+  --images-dir path\to\decoded `
+  --run-name KAU_Street_01
+```
+
+Or pass `--bag path\to\ros2_bag_dir` directly on a Docker/Linux workstation to extract compressed images and run FAST-LIO2 automatically. Outputs inside `runs/KAU_Street_01/`:
+- **`qa_reprojection_check.png`**: Instant LiDAR-over-Fisheye verification before GPU spend.
+- **`3dgut_dataset/`**: Motion-filtered keyframes (`images/`), optional dynamic exclusion masks (`masks/`), and metric RGB LiDAR-seeded COLMAP `sparse/0/{cameras,images,points3D}.bin`.
+- **`KAU_Street_01.xodr`**: Sloped multi-lane OpenDRIVE `1.4` road network aligned to the exact Gaussian scene frame.
+- **`train_3dgut_remote.sh` & `run_carla_nurec.sh`**: Self-contained Runpod `nv-tlabs/3dgrut` trainer (producing `KAU_Street_01.usdz`) and CARLA NuRec replay launcher.
+
 ## Repository Structure
 
 ```text
