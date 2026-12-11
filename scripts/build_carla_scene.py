@@ -7,18 +7,20 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 OBJ_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_building.obj"
 TEX_DIR = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\textures"
 SEM_OBJECTS_JSON = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\semantic\semantic_objects.json"
-FEATURES_JSON = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\config\session1_features.json"
+FEATURES_JSON = os.path.join(REPO_DIR, "config", "session1_features.json")
 TRAJ_CSV = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\trajectory_leveled.csv"
 BLEND_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_carla.blend"
 FBX_PATH = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\session1_carla.fbx"
 TMP_SHOWCASE_DIR = r"C:\Users\bodya\Studio\unfold\sessions\carla_export\tmp_renders"
-RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_corridor_render.png"
-FIRE_RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_fire_door_render.png"
-GLASS_RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_glass_doors_render.png"
-LAB_SEM_RENDER_PATH = r"C:\Abdelrahman\Engineering and Projects\02 Engineering and Projects - Projects\Univesity3DMapping\docs\images\blender_lab_semantic_render.png"
+RENDER_PATH = os.path.join(REPO_DIR, "docs", "images", "blender_corridor_render.png")
+FIRE_RENDER_PATH = os.path.join(REPO_DIR, "docs", "images", "blender_fire_door_render.png")
+GLASS_RENDER_PATH = os.path.join(REPO_DIR, "docs", "images", "blender_glass_doors_render.png")
+LAB_SEM_RENDER_PATH = os.path.join(REPO_DIR, "docs", "images", "blender_lab_semantic_render.png")
 
 
 def load_image(filename, colorspace="sRGB"):
