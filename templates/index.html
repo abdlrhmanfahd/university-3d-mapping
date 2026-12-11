@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KAU 3D Mapping Studio — CARLA NuRec</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #121826;
+      --card-2: #182032;
+      --border: #253047;
+      --text: #e6ecf5;
+      --muted: #93a1b8;
+      --accent: #38bdf8;
+      --accent-2: #0ea5e9;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 28px;
+      border-bottom: 1px solid var(--border);
+      background: #0e1420;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
+    .brand span { color: var(--muted); font-size: 13px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--card-2); color: var(--muted);
+    }
+    .pill.ok { border-color: rgba(34,197,94,0.4); color: #86efac; background: rgba(34,197,94,0.1); }
+    .pill.warn { border-color: rgba(245,158,11,0.4); color: #fcd34d; background: rgba(245,158,11,0.1); }
+    .pill.err { border-color: rgba(239,68,68,0.4); color: #fca5a5; background: rgba(239,68,68,0.1); }
+    .pill.info { border-color: rgba(56,189,248,0.4); color: #bae6fd; background: rgba(56,189,248,0.1); }
+
+    main {
+      max-width: 1200px;
+      margin: 24px auto;
+      padding: 0 20px 40px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 920px) { main { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card.full { grid-column: 1 / -1; }
+    .card h2 {
+      margin: 0 0 14px;
+      font-size: 15px;
+      font-weight: 700;
+      color: #f8fafc;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+    input[type="text"], input[type="number"] {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0a0f18;
+      color: var(--text);
+      font-size: 13px;
+      font-family: var(--mono);
+    }
+    input:focus { outline: none; border-color: var(--accent); }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+    button {
+      padding: 9px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover:not(:disabled) { background: #202b42; border-color: #3a4a6b; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: var(--accent-2); border-color: var(--accent); color: #04131d; }
+    button.primary:hover:not(:disabled) { background: var(--accent); }
+    button.danger { background: rgba(239,68,68,0.18); border-color: rgba(239,68,68,0.5); color: #fecaca; }
+
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; min-height: 28px; }
+    .checks { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; font-size: 13px; }
+    .checks label { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--text); font-weight: 500; cursor: pointer; }
+    details { margin-top: 14px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: #0d131f; }
+    summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+
+    pre#console {
+      margin: 0;
+      background: #070a10;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      height: 260px;
+      overflow-y: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .runs-layout { display: grid; grid-template-columns: 320px 1fr; gap: 16px; }
+    @media (max-width: 920px) { .runs-layout { grid-template-columns: 1fr; } }
+    .runs-list { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow-y: auto; }
+    .run-item {
+      padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: #0d131f; cursor: pointer; transition: border-color 0.15s;
+    }
+    .run-item:hover, .run-item.active { border-color: var(--accent); background: #131c2e; }
+    .run-item .title { font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+    .qa-box {
+      border: 1px solid var(--border); border-radius: 8px; background: #0a0f18;
+      padding: 14px; min-height: 280px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .qa-box img { max-width: 100%; border-radius: 6px; border: 1px solid var(--border); }
+    .empty { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>KAU 3D Mapping Studio</h1>
+      <span>ROS 2 Bag → 3DGUT (.usdz) + OpenDRIVE (.xodr)</span>
+    </div>
+    <div id="wslBadge" class="pill">Checking WSL fastlio_humble...</div>
+  </header>
+
+  <main>
+    <!-- Step 1: Input Session -->
+    <section class="card">
+      <h2>1. Capture Session Input</h2>
+      <label for="sessionPath">Session Folder (contains <code>bag/</code> &amp; <code>calib/</code>)</label>
+      <div class="row">
+        <input id="sessionPath" type="text" placeholder="D:\Captures\campus_street1_20261205_065455" />
+        <button id="browseBtn" type="button">Browse...</button>
+        <button id="inspectBtn" type="button">Inspect</button>
+      </div>
+      <div id="sessionBadges" class="badges">
+        <span class="empty">Select a session folder and click Inspect.</span>
+      </div>
+    </section>
+
+    <!-- Step 2: Configuration & Run -->
+    <section class="card">
+      <h2>2. Build Configuration</h2>
+      <div class="grid2">
+        <div>
+          <label for="runName">Map / Run Name</label>
+          <input id="runName" type="text" placeholder="KAU_Street_01" />
+        </div>
+        <div>
+          <label for="outRoot">Output Root Folder</label>
+          <input id="outRoot" type="text" value="runs" />
+        </div>
+      </div>
+
+      <div class="checks">
+        <label><input id="autoMask" type="checkbox" checked /> Auto GPU Dynamic Masking (remove moving cars &amp; pedestrians)</label>
+        <label><input id="dryRunSlam" type="checkbox" /> Dry-Run SLAM (save Docker/WSL command without running)</label>
+      </div>
+
+      <details>
+        <summary>Optional: Auto-Train 3DGUT on Runpod GPU via SSH</summary>
+        <div class="grid2">
+          <div>
+            <label for="sshHost">Runpod SSH Host / IP</label>
+            <input id="sshHost" type="text" placeholder="194.xx.xx.xx (leave empty for local export)" />
+          </div>
+          <div>
+            <label for="sshPort">SSH Port</label>
+            <input id="sshPort" type="number" value="22" />
+          </div>
+        </div>
+        <div style="margin-top: 10px;">
+          <label for="sshKey">SSH Private Key Path</label>
+          <input id="sshKey" type="text" value="%USERPROFILE%\.ssh\id_ed25519" />
+        </div>
+      </details>
+
+      <div class="row" style="margin-top: 16px;">
+        <button id="runBtn" class="primary" type="button">Build CARLA Map</button>
+        <button id="stopBtn" class="danger" type="button" disabled>Stop</button>
+      </div>
+    </section>
+
+    <!-- Step 3: Live Logs -->
+    <section class="card full">
+      <h2>
+        3. Live Pipeline Logs
+        <span id="jobStatus" class="pill">Idle</span>
+      </h2>
+      <pre id="console">Ready. Select a capture folder and click "Build CARLA Map".</pre>
+    </section>
+
+    <!-- Step 4: Outputs & QA Gallery -->
+    <section class="card full">
+      <h2>
+        4. Generated Maps &amp; QA Gallery
+        <button id="refreshRunsBtn" type="button">Refresh</button>
+      </h2>
+      <div class="runs-layout">
+        <div id="runsList" class="runs-list"></div>
+        <div id="qaViewer" class="qa-box">
+          <span class="empty">Select a run on the left to inspect its reprojection QA and CARLA outputs.</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentJobId = null;
+    let pollTimer = null;
+
+    async function refreshStatus() {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+      const badge = document.getElementById('wslBadge');
+      if (data.wsl_fastlio_ready) {
+        badge.className = 'pill ok';
+        badge.textContent = 'WSL fastlio_humble Ready';
+      } else {
+        badge.className = 'pill warn';
+        badge.textContent = 'WSL fastlio_humble Not Found';
+      }
+      if (!document.getElementById('outRoot').value) {
+        document.getElementById('outRoot').value = data.default_out_root;
+      }
+    }
+
+    async function inspectSession(pathOverride) {
+      const p = pathOverride || document.getElementById('sessionPath').value.trim();
+      if (!p) return;
+      const box = document.getElementById('sessionBadges');
+      box.innerHTML = '<span class="pill">Inspecting...</span>';
+      const res = await fetch('/api/inspect-session', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({path: p})
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        box.innerHTML = `<span class="pill err">${d.error || 'Inspection failed'}</span>`;
+        return;
+      }
+      if (!document.getElementById('runName').value.trim()) {
+        document.getElementById('runName').value = d.suggested_run_name;
+      }
+      const pills = [];
+      pills.push(d.has_bag
+        ? '<span class="pill ok">ROS 2 Bag Detected</span>'
+        : (d.has_pre_decoded ? '<span class="pill ok">Pre-Decoded Cloud+Frames</span>' : '<span class="pill err">Missing bag/</span>'));
+      pills.push(d.has_calib_json ? '<span class="pill ok">calib_final.json</span>' : '<span class="pill warn">Using Repo calib_final.json</span>');
+      pills.push(d.has_intrinsics_yaml ? '<span class="pill ok">intrinsics.yaml</span>' : '<span class="pill warn">Using Repo intrinsics.yaml</span>');
+      if (d.has_osm) {
+        pills.push('<span class="pill info">map.osm ignored (local SLAM metric frame, no GPS needed)</span>');
+      }
+      box.innerHTML = pills.join('');
+    }
+
+    document.getElementById('browseBtn').addEventListener('click', async () => {
+      const res = await fetch('/api/browse', {method: 'POST'});
+      const d = await res.json();
+      if (d.path) {
+        document.getElementById('sessionPath').value = d.path;
+        document.getElementById('runName').value = '';
+        await inspectSession(d.path);
+      }
+    });
+
+    document.getElementById('inspectBtn').addEventListener('click', () => inspectSession());
+
+    document.getElementById('runBtn').addEventListener('click', async () => {
+      const payload = {
+        session_path: document.getElementById('sessionPath').value.trim(),
+        run_name: document.getElementById('runName').value.trim(),
+        out_root: document.getElementById('outRoot').value.trim(),
+        auto_mask: document.getElementById('autoMask').checked,
+        dry_run_slam: document.getElementById('dryRunSlam').checked,
+        ssh_host: document.getElementById('sshHost').value.trim(),
+        ssh_port: document.getElementById('sshPort').value || 22,
+        ssh_key: document.getElementById('sshKey').value.trim()
+      };
+      const res = await fetch('/api/run', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        alert(d.error || 'Failed to start job');
+        return;
+      }
+      currentJobId = d.job_id;
+      document.getElementById('runBtn').disabled = true;
+      document.getElementById('stopBtn').disabled = false;
+      const st = document.getElementById('jobStatus');
+      st.className = 'pill info';
+      st.textContent = `Running: ${d.run_name}`;
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(pollJob, 1200);
+      pollJob();
+    });
+
+    document.getElementById('stopBtn').addEventListener('click', async () => {
+      if (!currentJobId) return;
+      await fetch(`/api/job/${currentJobId}/stop`, {method: 'POST'});
+    });
+
+    async function pollJob() {
+      if (!currentJobId) return;
+      const res = await fetch(`/api/job/${currentJobId}`);
+      if (!res.ok) return;
+      const d = await res.json();
+      const con = document.getElementById('console');
+      con.textContent = (d.logs || []).join('\n');
+      con.scrollTop = con.scrollHeight;
+
+      if (d.status !== 'running') {
+        clearInterval(pollTimer);
+        pollTimer = null;
+        document.getElementById('runBtn').disabled = false;
+        document.getElementById('stopBtn').disabled = true;
+        const st = document.getElementById('jobStatus');
+        st.className = d.status === 'done' ? 'pill ok' : 'pill err';
+        st.textContent = d.status === 'done' ? `Completed: ${d.run_name}` : `Failed (code ${d.returncode})`;
+        await loadRuns(d.run_name);
+      }
+    }
+
+    async function loadRuns(selectName) {
+      const res = await fetch('/api/runs');
+      const runs = await res.json();
+      const list = document.getElementById('runsList');
+      if (!runs.length) {
+        list.innerHTML = '<span class="empty">No runs found yet inside runs/.</span>';
+        return;
+      }
+      list.innerHTML = '';
+      runs.forEach((r, idx) => {
+        const div = document.createElement('div');
+        div.className = 'run-item' + ((selectName ? r.run_name === selectName : idx === 0) ? ' active' : '');
+        div.innerHTML = `
+          <div class="title">${r.run_name}</div>
+          <div class="badges" style="margin-top:0;">
+            ${r.has_usdz ? '<span class="pill ok">.usdz</span>' : ''}
+            ${r.has_xodr ? '<span class="pill ok">.xodr</span>' : ''}
+            ${r.has_3dgut_dataset ? '<span class="pill info">3dgut_dataset</span>' : ''}
+            ${r.has_train_sh ? '<span class="pill">train_sh</span>' : ''}
+          </div>
+        `;
+        div.addEventListener('click', () => {
+          document.querySelectorAll('.run-item').forEach(el => el.classList.remove('active'));
+          div.classList.add('active');
+          showRunDetails(r);
+        });
+        list.appendChild(div);
+        if (selectName ? r.run_name === selectName : idx === 0) {
+          showRunDetails(r);
+        }
+      });
+    }
+
+    function showRunDetails(r) {
+      const qa = document.getElementById('qaViewer');
+      const items = [
+        r.has_usdz ? `<span class="pill ok">${r.run_name}.usdz Ready</span>` : `<span class="pill warn">.usdz Pending Runpod GPU</span>`,
+        r.has_xodr ? `<span class="pill ok">${r.run_name}.xodr Ready</span>` : `<span class="pill err">Missing .xodr</span>`,
+        r.has_train_sh ? `<a class="pill info" href="/runs/${r.run_name}/train_3dgut_remote.sh" target="_blank">train_3dgut_remote.sh</a>` : '',
+        r.has_carla_sh ? `<a class="pill info" href="/runs/${r.run_name}/run_carla_nurec.sh" target="_blank">run_carla_nurec.sh</a>` : '',
+        r.has_qa_md ? `<a class="pill" href="/runs/${r.run_name}/NUREC_QA_REPORT.md" target="_blank">NUREC_QA_REPORT.md</a>` : '',
+      ].filter(Boolean).join('');
+
+      qa.innerHTML = `
+        <div class="row" style="justify-content: space-between;">
+          <div class="badges" style="margin-top:0;">${items}</div>
+          <button type="button" onclick="openFolder(${JSON.stringify(r.run_dir)})">Open Output Folder</button>
+        </div>
+        ${r.has_qa_png
+          ? `<img src="/runs/${r.run_name}/qa_reprojection_check.png?t=${Date.now()}" alt="QA Reprojection Check" />`
+          : `<span class="empty">No qa_reprojection_check.png yet for this run.</span>`
+        }
+      `;
+    }
+
+    async function openFolder(path) {
+      await fetch('/api/open-folder', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({path})
+      });
+    }
+
+    document.getElementById('refreshRunsBtn').addEventListener('click', () => loadRuns());
+    refreshStatus();
+    loadRuns();
+  </script>
+</body>
+</html>

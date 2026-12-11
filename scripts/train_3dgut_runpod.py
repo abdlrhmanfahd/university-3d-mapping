@@ -7,7 +7,45 @@ import subprocess
 import tarfile
 
 
-def generate_remote_train_script(out_sh, run_name, n_iters=30000, downsample=1):
+def generate_remote_train_script(out_sh, run_name, n_iters=30000, downsample=1, auto_mask=True):
+    mask_block = ""
+    if auto_mask:
+        mask_block = """
+# 2. Automatic GPU Dynamic Masking (removes moving vehicles/pedestrians if masks/ is missing)
+if [ ! -d "$WORKDIR/3dgut_dataset/masks" ] || [ -z "$(ls -A "$WORKDIR/3dgut_dataset/masks" 2>/dev/null)" ]; then
+  echo "[Auto-Mask] Generating dynamic vehicle/pedestrian exclusion masks on GPU..."
+  pip install -q ultralytics opencv-python-headless
+  python3 - "$WORKDIR/3dgut_dataset/images" "$WORKDIR/3dgut_dataset/masks" <<'PYEOF'
+import os, sys, glob
+import cv2, numpy as np
+from ultralytics import YOLO
+
+img_dir, mask_dir = sys.argv[1], sys.argv[2]
+os.makedirs(mask_dir, exist_ok=True)
+model = YOLO("yolo11n-seg.pt")
+# COCO dynamic classes: 0=person, 1=bicycle, 2=car, 3=motorcycle, 5=bus, 7=truck
+dyn_classes = {0, 1, 2, 3, 5, 7}
+img_paths = sorted(glob.glob(os.path.join(img_dir, "*.*")))
+for p in img_paths:
+    im = cv2.imread(p)
+    if im is None:
+        continue
+    H, W = im.shape[:2]
+    static_mask = np.full((H, W), 255, dtype=np.uint8)
+    res = model.predict(im, verbose=False, imgsz=1024, conf=0.35)[0]
+    if res.masks is not None and res.boxes is not None:
+        cls_ids = res.boxes.cls.cpu().numpy().astype(int)
+        for m_tensor, cid in zip(res.masks.data, cls_ids):
+            if cid in dyn_classes:
+                m = cv2.resize(m_tensor.cpu().numpy(), (W, H), interpolation=cv2.INTER_NEAREST)
+                static_mask[m > 0.5] = 0
+    stem = os.path.splitext(os.path.basename(p))[0]
+    cv2.imwrite(os.path.join(mask_dir, f"{stem}.png"), static_mask)
+print(f"[Auto-Mask] Generated {len(img_paths)} masks in {mask_dir}")
+PYEOF
+fi
+"""
+
     script = f"""#!/usr/bin/env bash
 set -euo pipefail
 
@@ -21,8 +59,8 @@ cd "$WORKDIR"
 if [ -f "/workspace/3dgut_dataset.tar.gz" ] && [ ! -d "$WORKDIR/3dgut_dataset" ]; then
   tar -xzf /workspace/3dgut_dataset.tar.gz -C "$WORKDIR"
 fi
-
-# 2. Setup nv-tlabs/3dgrut
+{mask_block}
+# 3. Setup nv-tlabs/3dgrut
 if [ ! -d "/workspace/3dgrut" ]; then
   git clone --recursive https://github.com/nv-tlabs/3dgrut.git /workspace/3dgrut
   cd /workspace/3dgrut
@@ -80,6 +118,7 @@ def main():
     ap.add_argument("--ssh-key", default=os.path.expandvars(r"%USERPROFILE%\.ssh\id_ed25519"))
     ap.add_argument("--n-iters", type=int, default=30000)
     ap.add_argument("--downsample", type=int, default=1)
+    ap.add_argument("--no-auto-mask", action="store_true")
     ap.add_argument("--generate-script-only", action="store_true")
     args = ap.parse_args()
 
@@ -89,6 +128,7 @@ def main():
         args.run_name,
         n_iters=args.n_iters,
         downsample=args.downsample,
+        auto_mask=not args.no_auto_mask,
     )
     carla_sh = generate_carla_nurec_runner(
         os.path.join(args.out_dir, "run_carla_nurec.sh"),

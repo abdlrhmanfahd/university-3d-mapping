@@ -11,6 +11,10 @@ calib:
 
 slam:
   docker_image: "ros:humble"
+  wsl_distro: "Ubuntu"
+  wsl_container: "fastlio_humble"
+  fastlio_ws: "/root/ws_fastlio"
+  livox_ws: "/root/ws_livox"
   fastlio_config: "config/mid360_outdoor.yaml"
   lid_topic: "/livox/lidar"
   imu_topic: "/livox/imu"
@@ -66,3 +70,4 @@ train_3dgut:
   downsample_factor: 1
   n_iterations: 30000
   export_usd: true
+  auto_dynamic_mask: true

@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import subprocess
 import sys
 import yaml
 
@@ -11,7 +12,7 @@ from pipeline.stages.s1_ingest_level import run_stage_1
 from pipeline.stages.s2_denoise import run_stage_2
 from pipeline.stages.s3_outdoor_segment import build_ground_dtm
 from pipeline.stages.s5_opendrive import run_stage_5
-from pipeline.stages.s_bag_extract import resolve_session_inputs
+from pipeline.stages.s_bag_extract import discover_session_dir, resolve_session_inputs
 from pipeline.stages.s_colmap_3dgut import run_stage_colmap_3dgut
 from scripts.train_3dgut_runpod import generate_carla_nurec_runner, generate_remote_train_script
 
@@ -49,7 +50,8 @@ def write_nurec_qa(out_dir, run_name, xform_meta, clean_pts, colmap_info, xodr_s
 def main():
     ap = argparse.ArgumentParser(description="Automated Photorealistic KAU -> CARLA NuRec (3DGUT) Pipeline")
     ap.add_argument("--config", default="config/kau_nurec_3dgut.yaml")
-    ap.add_argument("--bag", default="", help="Optional ROS 2 bag dir/.db3/.mcap (auto-extracts frames, mat_pre, pcd via Docker)")
+    ap.add_argument("--session", default="", help="Capture session directory (auto-discovers bag/ and calib/)")
+    ap.add_argument("--bag", default="", help="Optional ROS 2 bag dir/.db3/.mcap (auto-extracts frames, mat_pre, pcd via Docker/WSL)")
     ap.add_argument("--cloud", default="", help="Prebuilt point cloud (.pcd / .ply / .las)")
     ap.add_argument("--mat-pre", default="", help="FAST-LIO2 6-DoF trajectory file (mat_pre.txt)")
     ap.add_argument("--images-dir", default="", help="Decoded camera directory containing images_index.csv")
@@ -57,6 +59,10 @@ def main():
     ap.add_argument("--run-name", required=True, help="Target map / experiment name (e.g. KAU_MainGate)")
     ap.add_argument("--out-root", default="runs")
     ap.add_argument("--dry-run-slam", action="store_true")
+    ap.add_argument("--no-auto-mask", action="store_true", help="Disable automatic GPU YOLO dynamic masking in Runpod script")
+    ap.add_argument("--ssh-host", default="", help="Optional Runpod SSH host to auto-upload, train 3DGUT, and download .usdz")
+    ap.add_argument("--ssh-port", type=int, default=22)
+    ap.add_argument("--ssh-key", default=os.path.expandvars(r"%USERPROFILE%\.ssh\id_ed25519"))
     args = ap.parse_args()
 
     repo_dir = os.path.dirname(os.path.abspath(__file__))
@@ -69,8 +75,26 @@ def main():
     load_manifest(run_dir)
 
     src_in = args.bag or args.cloud
+    mat_pre_in = args.mat_pre
+    images_dir_in = args.images_dir
+
+    if args.session:
+        sinfo = discover_session_dir(args.session)
+        print(f"[Session] Discovered '{sinfo['session_dir']}': bag={sinfo['has_bag']}, calib_json={sinfo['has_calib_json']}, intrinsics={sinfo['has_intrinsics_yaml']}, osm={sinfo['has_osm']} (ignored - local SLAM frame)")
+        if sinfo["calib_json"]:
+            cfg.setdefault("calib", {})["calib_json"] = sinfo["calib_json"]
+        if sinfo["intrinsics_yaml"]:
+            cfg.setdefault("calib", {})["intrinsics_yaml"] = sinfo["intrinsics_yaml"]
+        if not src_in:
+            if sinfo["has_pre_decoded"]:
+                src_in = sinfo["cloud"]
+                mat_pre_in = mat_pre_in or sinfo["mat_pre"]
+                images_dir_in = images_dir_in or sinfo["images_dir"]
+            elif sinfo["has_bag"]:
+                src_in = sinfo["bag_dir"]
+
     cloud_p, mat_p, idx_csv, frames_root = resolve_session_inputs(
-        src_in, args.mat_pre, args.images_dir, run_dir, cfg, repo_dir, dry_run_slam=args.dry_run_slam
+        src_in, mat_pre_in, images_dir_in, run_dir, cfg, repo_dir, dry_run_slam=args.dry_run_slam
     )
 
     # 1. Level point cloud & record origin_offset.json
@@ -109,15 +133,36 @@ def main():
 
     # 5. Generate Runpod 3DGUT trainer script & CARLA NuRec launcher
     tcfg = cfg.get("train_3dgut", {})
+    auto_mask = bool(tcfg.get("auto_dynamic_mask", True)) and not args.no_auto_mask
     train_sh = generate_remote_train_script(
         os.path.join(run_dir, "train_3dgut_remote.sh"),
         args.run_name,
         n_iters=int(tcfg.get("n_iterations", 30000)),
         downsample=int(tcfg.get("downsample_factor", 1)),
+        auto_mask=auto_mask,
     )
     carla_sh = generate_carla_nurec_runner(os.path.join(run_dir, "run_carla_nurec.sh"), args.run_name)
 
     qa_p = write_nurec_qa(run_dir, args.run_name, xform_meta, clean_pts, colmap_info, xodr_stats, train_sh, carla_sh)
+
+    if args.ssh_host:
+        print(f"\n[Stage 5] Packaging and launching Runpod 3DGUT training on {args.ssh_host}...")
+        cmd = [
+            sys.executable, os.path.join(repo_dir, "scripts", "train_3dgut_runpod.py"),
+            "--dataset-dir", colmap_info["dataset_dir"],
+            "--xodr", xodr_path,
+            "--run-name", args.run_name,
+            "--out-dir", run_dir,
+            "--ssh-host", args.ssh_host,
+            "--ssh-port", str(args.ssh_port),
+            "--ssh-key", args.ssh_key,
+            "--n-iters", str(int(tcfg.get("n_iterations", 30000))),
+            "--downsample", str(int(tcfg.get("downsample_factor", 1))),
+        ]
+        if not auto_mask:
+            cmd.append("--no-auto-mask")
+        subprocess.run(cmd, check=True)
+
     print(f"\n=== NUREC DATASET READY! Outputs in: {run_dir} ===")
     print(f"  1. Reprojection QA : {colmap_info['qa_reprojection']}")
     print(f"  2. 3DGUT Dataset   : {colmap_info['dataset_dir']}")

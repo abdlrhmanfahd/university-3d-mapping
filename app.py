@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Local Flask Web UI for the Standalone KAU 3D Mapping -> CARLA NuRec Pipeline."""
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import threading
+import uuid
+import webbrowser
+from flask import Flask, jsonify, render_template, request, send_from_directory
+
+from pipeline.stages.s_bag_extract import check_wsl_container, discover_session_dir
+
+REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_RUNS_DIR = os.path.join(REPO_DIR, "runs")
+
+app = Flask(__name__, template_folder=os.path.join(REPO_DIR, "templates"))
+
+_JOBS_LOCK = threading.Lock()
+_JOBS = {}
+
+
+def _suggest_run_name(session_path):
+    base = os.path.basename(os.path.normpath(session_path))
+    clean = re.sub(r"[^A-Za-z0-9_-]+", "_", base).strip("_")
+    return clean or "KAU_Street_01"
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/status", methods=["GET"])
+def api_status():
+    return jsonify({
+        "wsl_fastlio_ready": check_wsl_container("Ubuntu", "fastlio_humble"),
+        "default_out_root": DEFAULT_RUNS_DIR,
+    })
+
+
+@app.route("/api/browse", methods=["POST"])
+def api_browse():
+    code = (
+        "import tkinter as tk; from tkinter import filedialog; "
+        "r = tk.Tk(); r.withdraw(); r.wm_attributes('-topmost', 1); "
+        "p = filedialog.askdirectory(title='Select Capture Session Folder'); "
+        "print(p or '')"
+    )
+    try:
+        res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+        path = res.stdout.strip()
+        return jsonify({"path": path})
+    except Exception as exc:
+        return jsonify({"error": str(exc), "path": ""}), 500
+
+
+@app.route("/api/inspect-session", methods=["POST"])
+def api_inspect_session():
+    data = request.get_json(silent=True) or {}
+    session_path = (data.get("path") or "").strip()
+    if not session_path:
+        return jsonify({"error": "Session path is required."}), 400
+    try:
+        info = discover_session_dir(session_path)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    info["suggested_run_name"] = _suggest_run_name(session_path)
+    info["wsl_fastlio_ready"] = check_wsl_container("Ubuntu", "fastlio_humble")
+    return jsonify(info)
+
+
+@app.route("/api/run", methods=["POST"])
+def api_run():
+    data = request.get_json(silent=True) or {}
+    session_path = (data.get("session_path") or "").strip()
+    run_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", (data.get("run_name") or "").strip()).strip("_")
+    out_root = (data.get("out_root") or DEFAULT_RUNS_DIR).strip()
+    if not os.path.isabs(out_root):
+        out_root = os.path.join(REPO_DIR, out_root)
+
+    if not session_path or not os.path.isdir(session_path):
+        return jsonify({"error": f"Invalid session folder: {session_path}"}), 400
+    if not run_name:
+        run_name = _suggest_run_name(session_path)
+
+    cmd = [
+        sys.executable, "-u", os.path.join(REPO_DIR, "pipeline_nurec.py"),
+        "--session", session_path,
+        "--run-name", run_name,
+        "--out-root", out_root,
+    ]
+    if data.get("dry_run_slam"):
+        cmd.append("--dry-run-slam")
+    if data.get("auto_mask") is False:
+        cmd.append("--no-auto-mask")
+
+    ssh_host = (data.get("ssh_host") or "").strip()
+    if ssh_host:
+        cmd.extend(["--ssh-host", ssh_host])
+        if data.get("ssh_port"):
+            cmd.extend(["--ssh-port", str(int(data["ssh_port"]))])
+        ssh_key = (data.get("ssh_key") or "").strip()
+        if ssh_key:
+            cmd.extend(["--ssh-key", ssh_key])
+
+    job_id = uuid.uuid4().hex[:10]
+    run_dir = os.path.join(out_root, run_name)
+    job = {
+        "id": job_id,
+        "status": "running",
+        "returncode": None,
+        "run_name": run_name,
+        "run_dir": run_dir,
+        "cmd": " ".join(cmd),
+        "logs": [f"$ {' '.join(cmd)}"],
+        "proc": None,
+    }
+    with _JOBS_LOCK:
+        _JOBS[job_id] = job
+
+    def _worker():
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=REPO_DIR,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+            with _JOBS_LOCK:
+                job["proc"] = proc
+            for line in proc.stdout:
+                with _JOBS_LOCK:
+                    job["logs"].append(line.rstrip("\r\n"))
+            rc = proc.wait()
+            with _JOBS_LOCK:
+                job["returncode"] = rc
+                job["status"] = "done" if rc == 0 else "error"
+                job["proc"] = None
+        except Exception as exc:
+            with _JOBS_LOCK:
+                job["logs"].append(f"[ERROR] {exc}")
+                job["returncode"] = -1
+                job["status"] = "error"
+                job["proc"] = None
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return jsonify({"job_id": job_id, "run_name": run_name, "run_dir": run_dir})
+
+
+@app.route("/api/job/<job_id>", methods=["GET"])
+def api_job(job_id):
+    with _JOBS_LOCK:
+        job = _JOBS.get(job_id)
+        if not job:
+            return jsonify({"error": "Job not found"}), 404
+        return jsonify({
+            "id": job["id"],
+            "status": job["status"],
+            "returncode": job["returncode"],
+            "run_name": job["run_name"],
+            "run_dir": job["run_dir"],
+            "logs": job["logs"][-400:],
+        })
+
+
+@app.route("/api/job/<job_id>/stop", methods=["POST"])
+def api_job_stop(job_id):
+    with _JOBS_LOCK:
+        job = _JOBS.get(job_id)
+        if not job:
+            return jsonify({"error": "Job not found"}), 404
+        proc = job.get("proc")
+        if proc and proc.poll() is None:
+            proc.terminate()
+            job["logs"].append("[STOPPED BY USER]")
+            job["status"] = "error"
+            return jsonify({"stopped": True})
+        return jsonify({"stopped": False})
+
+
+@app.route("/api/runs", methods=["GET"])
+def api_runs():
+    os.makedirs(DEFAULT_RUNS_DIR, exist_ok=True)
+    runs = []
+    for name in sorted(os.listdir(DEFAULT_RUNS_DIR), reverse=True):
+        rdir = os.path.join(DEFAULT_RUNS_DIR, name)
+        if not os.path.isdir(rdir):
+            continue
+        files = set(os.listdir(rdir))
+        runs.append({
+            "run_name": name,
+            "run_dir": rdir,
+            "mtime": os.path.getmtime(rdir),
+            "has_qa_png": "qa_reprojection_check.png" in files,
+            "has_qa_md": "NUREC_QA_REPORT.md" in files,
+            "has_xodr": f"{name}.xodr" in files,
+            "has_usdz": f"{name}.usdz" in files,
+            "has_train_sh": "train_3dgut_remote.sh" in files,
+            "has_carla_sh": "run_carla_nurec.sh" in files,
+            "has_3dgut_dataset": os.path.isdir(os.path.join(rdir, "3dgut_dataset")),
+        })
+    runs.sort(key=lambda r: r["mtime"], reverse=True)
+    return jsonify(runs)
+
+
+@app.route("/runs/<path:filepath>")
+def serve_run_file(filepath):
+    return send_from_directory(DEFAULT_RUNS_DIR, filepath)
+
+
+@app.route("/api/open-folder", methods=["POST"])
+def api_open_folder():
+    data = request.get_json(silent=True) or {}
+    target = os.path.abspath((data.get("path") or "").strip())
+    allowed_roots = (os.path.abspath(REPO_DIR), os.path.abspath(DEFAULT_RUNS_DIR))
+    if not target or not os.path.isdir(target):
+        return jsonify({"error": "Directory not found"}), 404
+    if not any(target == r or target.startswith(r + os.sep) for r in allowed_roots):
+        return jsonify({"error": "Path outside workspace runs directory"}), 403
+    if sys.platform.startswith("win"):
+        os.startfile(target)
+    return jsonify({"opened": target})
+
+
+def main():
+    ap = argparse.ArgumentParser(description="KAU 3D Mapping Studio Local Web UI")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=5055)
+    ap.add_argument("--no-browser", action="store_true")
+    args = ap.parse_args()
+
+    url = f"http://{args.host}:{args.port}"
+    print(f"KAU 3D Mapping Studio running at {url}")
+    if not args.no_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    app.run(host=args.host, port=args.port, debug=False, threaded=True)
+
+
+if __name__ == "__main__":
+    main()
