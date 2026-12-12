@@ -11,9 +11,10 @@ import requests
 
 
 DEFAULT_GPU_PREFERENCES = [
+    "NVIDIA A40",
     "NVIDIA GeForce RTX 4090",
-    "NVIDIA RTX A6000",
     "NVIDIA L40S",
+    "NVIDIA RTX A6000",
     "NVIDIA RTX 3090",
 ]
 DEFAULT_POD_IMAGE = "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04"
@@ -69,19 +70,19 @@ class RunPodV2Client:
         if isinstance(avail, str):
             label = avail.upper()
         elif isinstance(avail, dict):
-            # Some catalog shapes map dataCenterId -> level or carry stock/level fields
             for k, v in avail.items():
                 v_str = str(v).upper()
                 if v_str in ("HIGH", "MEDIUM", "LOW"):
                     dc_ids.append(k)
                     if label == "NONE":
                         label = v_str
-        elif isinstance(entry.get("dataCenters"), list):
+
+        if isinstance(entry.get("dataCenters"), list):
             for dc in entry["dataCenters"]:
                 if isinstance(dc, dict):
                     dc_avail = str(dc.get("availability", "")).upper()
                     if dc_avail in ("HIGH", "MEDIUM", "LOW"):
-                        if dc.get("id"):
+                        if dc.get("id") and dc["id"] not in dc_ids:
                             dc_ids.append(dc["id"])
                         if label == "NONE":
                             label = dc_avail
@@ -89,13 +90,11 @@ class RunPodV2Client:
         if not dc_ids and isinstance(entry.get("dataCenterIds"), list):
             dc_ids = [d for d in entry["dataCenterIds"] if d]
 
-        cost = (
-            entry.get("cost")
-            or entry.get("hourlyPrice")
-            or entry.get("price")
-            or entry.get("securePrice")
-            or entry.get("communityPrice")
-        )
+        price_obj = entry.get("price")
+        if isinstance(price_obj, dict):
+            cost = price_obj.get("secure") or price_obj.get("community") or price_obj.get("serverless")
+        else:
+            cost = entry.get("cost") or entry.get("hourlyPrice") or price_obj or entry.get("securePrice") or entry.get("communityPrice")
         is_ok = label not in ("", "NONE", "FALSE", "0")
         return is_ok, label, dc_ids, cost
 
@@ -120,7 +119,7 @@ class RunPodV2Client:
             entry = by_id.get(gpu_id)
             if not entry:
                 continue
-            vram = entry.get("memoryInGb") or entry.get("vramGb") or entry.get("memoryGb") or 0
+            vram = entry.get("memory") or entry.get("memoryInGb") or entry.get("vramGb") or entry.get("memoryGb") or 0
             if vram and float(vram) < float(min_vram_gb):
                 continue
             is_ok, label, dc_ids, cost = self._extract_gpu_availability(entry)

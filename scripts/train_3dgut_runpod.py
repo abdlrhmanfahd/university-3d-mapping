@@ -72,29 +72,57 @@ if [ -f "/workspace/3dgut_dataset.tar.gz" ] && [ ! -d "$WORKDIR/3dgut_dataset" ]
   tar -xzf /workspace/3dgut_dataset.tar.gz -C "$WORKDIR"
 fi
 {mask_block}
-# 3. Setup nv-tlabs/3dgrut
-if [ ! -d "/workspace/3dgrut" ]; then
-  git clone --recursive https://github.com/nv-tlabs/3dgrut.git /workspace/3dgrut
+# 3. Setup nv-tlabs/3dgrut (v2.0.0 uses uv + install_env_uv.sh)
+if [ ! -d "/workspace/3dgrut/.venv" ]; then
+  apt-get update -qq && apt-get install -y -qq --no-install-recommends \\
+    build-essential wget git curl libgl1-mesa-dev libglib2.0-0 ninja-build >/dev/null
+  if ! command -v uv >/dev/null 2>&1; then
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+  fi
+  export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+  if [ ! -d "/workspace/3dgrut" ]; then
+    git clone --recursive https://github.com/nv-tlabs/3dgrut.git /workspace/3dgrut
+  fi
   cd /workspace/3dgrut
-  # Install dependencies into active CUDA PyTorch environment
-  pip install -q -r requirements.txt
-  pip install -q usd-core || true
+  unset CONDA_PREFIX CONDA_DEFAULT_ENV
+  export FORCE_CUDA=1
+  bash ./install_env_uv.sh
 fi
 
 cd /workspace/3dgrut
-python3 train.py \\
+source /workspace/3dgrut/.venv/bin/activate
+export PATH="/workspace/3dgrut/.venv/bin:$HOME/.local/bin:/usr/local/bin:$PATH"
+if ! python -c "import ncore.sensors; assert hasattr(ncore.sensors.CameraModel, 'from_parameters')" 2>/dev/null; then
+  echo "[Fix] Pinning nvidia-ncore==19.6.0 for 3dgrut CameraModel.from_parameters compatibility..."
+  uv pip install --python /workspace/3dgrut/.venv/bin/python -q "nvidia-ncore==19.6.0"
+fi
+python train.py \\
   --config-name apps/colmap_3dgut.yaml \\
   path="$WORKDIR/3dgut_dataset" \\
   out_dir="$WORKDIR/outputs" \\
   experiment_name="{run_name}" \\
   n_iterations={int(n_iters)} \\
   dataset.downsample_factor={int(downsample)} \\
-  export_usd.enabled=true
+  export_usd.enabled=true \\
+  export_usd.format=nurec \\
+  export_usd.path="$WORKDIR/{run_name}.usdz"
 
-# Collect USDZ artifact
-USDZ_FOUND=$(find "$WORKDIR/outputs/{run_name}" -name "*.usdz" -o -name "*.usd" | head -n 1)
+# Collect USDZ artifact (or export from ckpt_last.pt if needed)
+USDZ_FOUND=$(find "$WORKDIR" -maxdepth 1 -name "{run_name}.usdz" | head -n 1 || true)
+if [ -z "$USDZ_FOUND" ]; then
+  USDZ_FOUND=$(find "$WORKDIR/outputs/{run_name}" -name "*.usdz" -o -name "*.usd" | head -n 1 || true)
+fi
+if [ -z "$USDZ_FOUND" ]; then
+  CKPT_FOUND=$(find "$WORKDIR/outputs/{run_name}" -name "ckpt_last.pt" | head -n 1 || true)
+  if [ -n "$CKPT_FOUND" ]; then
+    python -m threedgrut.export.scripts.export_usd --checkpoint "$CKPT_FOUND" --output "$WORKDIR/{run_name}.usdz" --format nurec || true
+    USDZ_FOUND=$(find "$WORKDIR" -maxdepth 1 -name "{run_name}.usdz" | head -n 1 || true)
+  fi
+fi
 if [ -n "$USDZ_FOUND" ]; then
-  cp "$USDZ_FOUND" "$WORKDIR/{run_name}.usdz"
+  if [ "$USDZ_FOUND" != "$WORKDIR/{run_name}.usdz" ]; then
+    cp "$USDZ_FOUND" "$WORKDIR/{run_name}.usdz"
+  fi
   echo "NUREC_USDZ_READY: $WORKDIR/{run_name}.usdz"
 else
   echo "WARNING: Check $WORKDIR/outputs/{run_name} for exported USD assets."
