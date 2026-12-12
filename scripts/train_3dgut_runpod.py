@@ -127,6 +127,62 @@ if [ -n "$USDZ_FOUND" ]; then
 else
   echo "WARNING: Check $WORKDIR/outputs/{run_name} for exported USD assets."
 fi
+
+# 4. Render photorealistic 3DGUT validation/trajectory frames on GPU & stitch preview MP4
+CKPT_FOR_PREVIEW=$(find "$WORKDIR/outputs/{run_name}" -name "ckpt_last.pt" | head -n 1 || true)
+if [ -n "$CKPT_FOR_PREVIEW" ]; then
+  python render.py --checkpoint "$CKPT_FOR_PREVIEW" --out-dir "$WORKDIR/render_preview" || true
+fi
+python - "$WORKDIR/render_preview" "$WORKDIR/outputs/{run_name}" "$WORKDIR/{run_name}_preview.mp4" <<'PYEOF'
+import glob, os, shutil, subprocess, sys
+import cv2, numpy as np
+
+prev_root, out_root, out_mp4 = sys.argv[1], sys.argv[2], sys.argv[3]
+render_dirs = sorted(glob.glob(os.path.join(prev_root, "**", "renders"), recursive=True))
+if not render_dirs:
+    render_dirs = sorted(glob.glob(os.path.join(out_root, "**", "renders"), recursive=True))
+if not render_dirs:
+    print("No renders/ folder found; skipping preview video.")
+    sys.exit(0)
+rdir = render_dirs[-1]
+gdir = os.path.join(os.path.dirname(rdir), "gt")
+has_gt = os.path.isdir(gdir)
+frames = sorted(glob.glob(os.path.join(rdir, "*.png")) + glob.glob(os.path.join(rdir, "*.jpg")))
+if not frames:
+    sys.exit(0)
+
+tmp_mp4 = out_mp4 + ".raw.mp4"
+W, H = (1280, 480) if has_gt else (820, 616)
+vw = cv2.VideoWriter(tmp_mp4, cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (W, H))
+for fp in frames:
+    ren = cv2.imread(fp)
+    if ren is None:
+        continue
+    if has_gt:
+        gt_p = os.path.join(gdir, os.path.basename(fp))
+        gt = cv2.imread(gt_p) if os.path.exists(gt_p) else None
+        if gt is not None:
+            left = cv2.resize(gt, (640, 480))
+            right = cv2.resize(ren, (640, 480))
+            cv2.putText(left, "Real QCar2 Camera", (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0,0,0), 3, cv2.LINE_AA)
+            cv2.putText(left, "Real QCar2 Camera", (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (255,255,255), 2, cv2.LINE_AA)
+            cv2.putText(right, "3DGUT Map Render", (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0,0,0), 3, cv2.LINE_AA)
+            cv2.putText(right, "3DGUT Map Render", (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (80,255,255), 2, cv2.LINE_AA)
+            canvas = np.hstack([left, right])
+        else:
+            canvas = cv2.resize(ren, (W, H))
+    else:
+        canvas = cv2.resize(ren, (W, H))
+    vw.write(canvas)
+vw.release()
+
+if shutil.which("ffmpeg"):
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", tmp_mp4, "-c:v", "libx264", "-pix_fmt", "yuv420p", out_mp4], check=True)
+    os.remove(tmp_mp4)
+else:
+    os.replace(tmp_mp4, out_mp4)
+print(f"NUREC_PREVIEW_READY: {out_mp4}")
+PYEOF
 """
     with open(out_sh, "w", encoding="utf-8", newline="\n") as f:
         f.write(script)
@@ -173,6 +229,13 @@ def _run_ssh_training_flow(ssh_host, ssh_port, ssh_key, tar_path, train_sh, xodr
     )
     usdz_local = os.path.join(out_dir, f"{run_name}.usdz")
     print(f"Downloaded final CARLA NuRec asset -> {usdz_local}")
+    subprocess.run(
+        scp_base + [f"root@{ssh_host}:/workspace/nurec_{run_name}/{run_name}_preview.mp4", out_dir],
+        check=False,
+    )
+    prev_local = os.path.join(out_dir, f"{run_name}_preview.mp4")
+    if os.path.exists(prev_local):
+        print(f"Downloaded preview video -> {prev_local}")
     return usdz_local
 
 

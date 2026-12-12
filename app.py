@@ -236,6 +236,7 @@ def api_runs():
             "has_qa_md": "NUREC_QA_REPORT.md" in files,
             "has_xodr": f"{name}.xodr" in files,
             "has_usdz": f"{name}.usdz" in files,
+            "has_preview_mp4": f"{name}_preview.mp4" in files,
             "has_train_sh": "train_3dgut_remote.sh" in files,
             "has_carla_sh": "run_carla_nurec.sh" in files,
             "has_3dgut_dataset": os.path.isdir(os.path.join(rdir, "3dgut_dataset")),

@@ -423,6 +423,7 @@
           <div class="title">${r.run_name}</div>
           <div class="badges" style="margin-top:0;">
             ${r.has_usdz ? '<span class="pill ok">.usdz</span>' : ''}
+            ${r.has_preview_mp4 ? '<span class="pill ok">.mp4</span>' : ''}
             ${r.has_xodr ? '<span class="pill ok">.xodr</span>' : ''}
             ${r.has_3dgut_dataset ? '<span class="pill info">3dgut_dataset</span>' : ''}
             ${r.has_train_sh ? '<span class="pill">train_sh</span>' : ''}
@@ -455,6 +456,10 @@
           <div class="badges" style="margin-top:0;">${items}</div>
           <button type="button" onclick="openFolder(${JSON.stringify(r.run_dir)})">Open Output Folder</button>
         </div>
+        ${r.has_preview_mp4
+          ? `<video controls muted loop style="width:100%;border-radius:6px;border:1px solid var(--border);"><source src="/runs/${r.run_name}/${r.run_name}_preview.mp4" type="video/mp4" /></video>`
+          : ''
+        }
         ${r.has_qa_png
           ? `<img src="/runs/${r.run_name}/qa_reprojection_check.png?t=${Date.now()}" alt="QA Reprojection Check" />`
           : `<span class="empty">No qa_reprojection_check.png yet for this run.</span>`
