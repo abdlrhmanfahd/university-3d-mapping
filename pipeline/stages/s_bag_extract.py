@@ -37,55 +37,58 @@ def check_wsl_container(wsl_distro="Ubuntu", container_name="fastlio_humble"):
         return False
 
 
-def discover_session_dir(session_dir):
-    """Inspect a capture session folder and detect bag, calibration, pre-decoded assets, and map.osm."""
+def discover_session_dir(session_dir, max_depth=4):
+    """Inspect a capture session folder (recursively up to max_depth) and detect bag, calibration, pre-decoded assets, and map.osm."""
     sdir = os.path.abspath(session_dir)
     if not os.path.isdir(sdir):
         raise NotADirectoryError(f"Session directory not found: {session_dir}")
 
-    # 1. Detect ROS 2 bag directory (bag/ subfolder or directly inside session_dir)
     bag_dir = None
-    bag_sub = os.path.join(sdir, "bag")
-    candidates = [bag_sub, sdir] if os.path.isdir(bag_sub) else [sdir]
-    for cand in candidates:
-        files = os.listdir(cand)
-        if "metadata.yaml" in files or any(f.endswith((".db3", ".mcap")) for f in files):
-            bag_dir = cand
-            break
-
-    # 2. Detect calibration files
-    calib_json = os.path.join(sdir, "calib", "calib_final.json")
-    if not os.path.exists(calib_json):
-        alt = os.path.join(sdir, "calib_final.json")
-        calib_json = alt if os.path.exists(alt) else None
-
-    intrinsics_yaml = os.path.join(sdir, "calib", "intrinsics.yaml")
-    if not os.path.exists(intrinsics_yaml):
-        alt = os.path.join(sdir, "intrinsics.yaml")
-        intrinsics_yaml = alt if os.path.exists(alt) else None
-
-    # 3. Detect optional pre-decoded assets
+    calib_json = None
+    intrinsics_yaml = None
     cloud = None
-    for fn in sorted(os.listdir(sdir)):
-        if fn.lower().endswith((".pcd", ".ply", ".las")):
-            cloud = os.path.join(sdir, fn)
-            break
-    mat_pre = os.path.join(sdir, "mat_pre.txt")
-    if not os.path.exists(mat_pre):
-        mat_pre = None
-
+    mat_pre = None
     images_dir = None
-    for cand_img in (os.path.join(sdir, "decoded"), os.path.join(sdir, "images"), sdir):
-        if os.path.exists(os.path.join(cand_img, "images_index.csv")):
-            images_dir = cand_img
-            break
+    has_osm = False
+    has_logs = False
+    has_notes = False
 
-    # 4. Check informational files (map.osm / logs / notes.txt)
-    has_osm = os.path.exists(os.path.join(sdir, "map.osm")) or any(
-        fn.lower().endswith(".osm") for fn in os.listdir(sdir)
-    )
-    has_logs = os.path.isdir(os.path.join(sdir, "logs"))
-    has_notes = os.path.exists(os.path.join(sdir, "notes.txt"))
+    # Breadth-first walk up to max_depth skipping hidden directories
+    for root, dirs, files in os.walk(sdir):
+        rel = os.path.relpath(root, sdir)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        if depth >= max_depth:
+            dirs[:] = []
+
+        if os.path.basename(root) == "logs":
+            has_logs = True
+        if "notes.txt" in files:
+            has_notes = True
+        if any(fn.lower().endswith(".osm") for fn in files):
+            has_osm = True
+
+        if bag_dir is None:
+            if "metadata.yaml" in files or any(fn.endswith((".db3", ".mcap")) for fn in files):
+                bag_dir = root
+
+        if calib_json is None and "calib_final.json" in files:
+            calib_json = os.path.join(root, "calib_final.json")
+
+        if intrinsics_yaml is None and "intrinsics.yaml" in files:
+            intrinsics_yaml = os.path.join(root, "intrinsics.yaml")
+
+        if cloud is None:
+            for fn in sorted(files):
+                if fn.lower().endswith((".pcd", ".ply", ".las")):
+                    cloud = os.path.join(root, fn)
+                    break
+
+        if mat_pre is None and "mat_pre.txt" in files:
+            mat_pre = os.path.join(root, "mat_pre.txt")
+
+        if images_dir is None and "images_index.csv" in files:
+            images_dir = root
 
     return {
         "session_dir": sdir,
@@ -157,6 +160,8 @@ def resolve_session_inputs(bag_or_cloud_path, mat_pre_path, images_dir, run_dir,
         fastlio_ws = slam_cfg.get("fastlio_ws", "/root/ws_fastlio")
         livox_ws = slam_cfg.get("livox_ws", "/root/ws_livox")
         fastlio_abs = os.path.join(repo_dir, slam_cfg.get("fastlio_config", "config/mid360_outdoor.yaml"))
+        lid_topic = slam_cfg.get("lid_topic", "/livox/lidar")
+        imu_topic = slam_cfg.get("imu_topic", "/livox/imu")
         image_topic = slam_cfg.get("image_topic", "/csi_front/image_raw/compressed")
 
         ext_dir = os.path.join(run_dir, "extracted_bag")
@@ -164,6 +169,10 @@ def resolve_session_inputs(bag_or_cloud_path, mat_pre_path, images_dir, run_dir,
         out_cloud = os.path.join(ext_dir, "raw_map.pcd")
         out_mat = os.path.join(ext_dir, "mat_pre.txt")
         out_idx = os.path.join(ext_dir, "images_index.csv")
+
+        if all(os.path.exists(p) and os.path.getsize(p) > 0 for p in (out_cloud, out_mat, out_idx)):
+            print(f"[Stage 0] Reusing cached extracted bag in {ext_dir}")
+            return out_cloud, out_mat, out_idx, ext_dir
 
         extract_py = os.path.join(ext_dir, "_ros2_dump_images.py")
         cmd_file = os.path.join(run_dir, "stage0_nurec_bag_cmd.txt")
@@ -182,10 +191,12 @@ def resolve_session_inputs(bag_or_cloud_path, mat_pre_path, images_dir, run_dir,
                 "bash", "-lc",
                 "source /opt/ros/humble/setup.bash && "
                 "python3 /data/out/_ros2_dump_images.py && "
-                "ros2 launch fast_lio mapping.launch.py config_file:=/opt/fastlio_cfg.yaml rviz:=false & "
-                "SPID=$!; sleep 3; ros2 bag play /data/bag --rate 1.0 && sleep 3; "
+                "ros2 launch fast_lio mapping.launch.py config_path:=/opt config_file:=fastlio_cfg.yaml rviz:=false & "
+                f"SPID=$!; sleep 3; ros2 bag play /data/bag --topics {lid_topic} {imu_topic} --rate 1.0 && sleep 3; "
                 "ros2 service call /map_save std_srvs/srv/Trigger '{}' || true; "
-                "kill -INT $SPID || true; wait $SPID || true; "
+                "pkill -TERM -P $SPID 2>/dev/null || true; kill -TERM $SPID 2>/dev/null || true; "
+                "sleep 3; pkill -KILL -P $SPID 2>/dev/null || true; kill -KILL $SPID 2>/dev/null || true; "
+                "wait $SPID || true; "
                 "cp /tmp/*_map*.pcd /data/out/raw_map.pcd 2>/dev/null || true; "
                 "cp /tmp/mat_pre.txt /data/out/mat_pre.txt 2>/dev/null || true",
             ]
@@ -200,7 +211,7 @@ def resolve_session_inputs(bag_or_cloud_path, mat_pre_path, images_dir, run_dir,
         _write_image_dumper_script(extract_py, image_topic, bag_uri="/tmp/nurec_job/bag", out_dir="/tmp/nurec_job/out")
         runner_sh = os.path.join(ext_dir, "_run_fastlio_and_dump.sh")
         bash_script = f"""#!/usr/bin/env bash
-set -euo pipefail
+set -eo pipefail
 source /opt/ros/humble/setup.bash
 [ -f "{livox_ws}/install/setup.bash" ] && source "{livox_ws}/install/setup.bash"
 [ -f "{fastlio_ws}/install/setup.bash" ] && source "{fastlio_ws}/install/setup.bash"
@@ -209,13 +220,20 @@ mkdir -p /tmp/nurec_job/out
 python3 /tmp/nurec_job/_ros2_dump_images.py
 
 rm -rf "{fastlio_ws}/src/FAST_LIO/PCD/"*.pcd /tmp/outdoor_map_raw.pcd "{fastlio_ws}/src/FAST_LIO/Log/mat_pre.txt" 2>/dev/null || true
-ros2 launch fast_lio mapping.launch.py config_file:=/tmp/nurec_job/fastlio_cfg.yaml rviz:=false &
+ros2 launch fast_lio mapping.launch.py config_path:=/tmp/nurec_job config_file:=fastlio_cfg.yaml rviz:=false &
 SPID=$!
 sleep 3
-ros2 bag play /tmp/nurec_job/bag --rate 1.0
+ros2 bag play /tmp/nurec_job/bag --topics {lid_topic} {imu_topic} --rate 1.0
 sleep 2
 ros2 service call /map_save std_srvs/srv/Trigger "{{}}" || true
-kill -INT "$SPID" 2>/dev/null || true
+pkill -TERM -P "$SPID" 2>/dev/null || true
+kill -TERM "$SPID" 2>/dev/null || true
+for _ in 1 2 3 4 5; do
+  kill -0 "$SPID" 2>/dev/null || break
+  sleep 1
+done
+pkill -KILL -P "$SPID" 2>/dev/null || true
+kill -KILL "$SPID" 2>/dev/null || true
 wait "$SPID" 2>/dev/null || true
 
 PCD_SRC=""

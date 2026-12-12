@@ -49,22 +49,26 @@ def run_stage_2(leveled_ply, run_dir, cfg):
     out_ply = os.path.join(run_dir, "clean_cloud.ply")
 
     if use_cc and cc_exe and os.path.exists(cc_exe):
+        if os.path.exists(out_ply):
+            os.remove(out_ply)
         print(f"[Stage 2] Running CloudCompare CLI (-SS SPATIAL {voxel}, -SOR {sor_k} {sor_std})...")
         cmd = [
             cc_exe,
             "-SILENT", "-NO_TIMESTAMP",
+            "-AUTO_SAVE", "OFF",
             "-O", leveled_ply,
-            "-SS", "SPATIAL", str(voxel),
-            "-SOR", str(sor_k), str(sor_std),
             "-C_EXPORT_FMT", "PLY",
             "-PLY_EXPORT_FMT", "BINARY_LE",
+            "-SS", "SPATIAL", str(voxel),
+            "-SOR", str(sor_k), str(sor_std),
             "-SAVE_CLOUDS", "FILE", out_ply,
         ]
-        subprocess.run(cmd, check=True)
-        if os.path.exists(out_ply):
+        res = subprocess.run(cmd, check=False)
+        if os.path.exists(out_ply) and os.path.getsize(out_ply) > 0:
             xyz, _, _ = load_ply(out_ply)
             print(f"[Stage 2] CloudCompare output: {len(xyz):,} clean points.")
             return out_ply, int(len(xyz))
+        print(f"[Stage 2] CloudCompare CLI exited with {res.returncode} or produced no output; falling back to NumPy/SciPy.")
 
     print(f"[Stage 2] Running NumPy/SciPy voxel ({voxel}m) + SOR ({sor_k}, {sor_std})...")
     xyz, intensity, rgb = load_ply(leveled_ply)

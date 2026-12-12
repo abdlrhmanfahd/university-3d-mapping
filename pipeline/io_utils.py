@@ -196,7 +196,7 @@ def save_ply(path, xyz, rgb=None, intensity=None):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     n = len(xyz)
     if rgb is None:
-        z_norm = np.clip((xyz[:, 2] - xyz[:, 2].min()) / max(float(xyz[:, 2].ptp()), 1e-3), 0.0, 1.0)
+        z_norm = np.clip((xyz[:, 2] - xyz[:, 2].min()) / max(float(np.ptp(xyz[:, 2])), 1e-3), 0.0, 1.0)
         rgb = np.column_stack([
             (60 + 180 * z_norm),
             (130 + 90 * (1.0 - np.abs(z_norm - 0.5) * 2.0)),
