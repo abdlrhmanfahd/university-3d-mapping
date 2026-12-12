@@ -182,6 +182,50 @@ def instance(proto, name, loc, rot_z, scale, collection):
 
 # ----------------------------------------------------------------------------------------- builders
 
+# ------------------------------------------------------------------ measured appearance (from s4_appearance)
+_TEX_MEAN = {}
+# per surface kind: (max saturation, min value, max value) applied to the white-balanced camera colour so it can be
+# used as an albedo (camera colours include lighting; clamping keeps them physically plausible)
+# facade saturation is clamped hard: dawn/dusk sky light tints vertical walls (pink at KAU) and the asphalt white
+# balance only corrects horizontal surfaces (LESSONS #31)
+_ALBEDO_LIMITS = {"facade": (0.09, 0.62, 0.90), "curb": (0.10, 0.45, 0.80), "sidewalk": (0.18, 0.45, 0.80),
+                  "veg": (0.55, 0.12, 0.45), "steel": (0.12, 0.25, 0.65), "concrete": (0.15, 0.45, 0.85)}
+
+
+def _srgb2lin(c):
+    c = np.asarray(c, float)
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def _albedo(rgb255, kind):
+    import colorsys
+    r, g, b = [float(x) / 255.0 for x in rgb255]
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    smax, vmin, vmax = _ALBEDO_LIMITS[kind]
+    return np.array(colorsys.hsv_to_rgb(h, min(s, smax), float(np.clip(v * 1.25, vmin, vmax))))
+
+
+def tex_mean(tex):
+    if tex not in _TEX_MEAN:
+        from pipeline.blender_common import TEX_DIR
+        im = bpy.data.images.load(os.path.join(TEX_DIR, f"{tex}_albedo.png"), check_existing=True)
+        arr = np.empty(len(im.pixels), np.float32)
+        im.pixels.foreach_get(arr)
+        _TEX_MEAN[tex] = arr.reshape(-1, 4)[:, :3].mean(0)
+    return _TEX_MEAN[tex]
+
+
+def measured_material(base_name, tex, rgb255, kind, **kw):
+    """PBR material whose albedo is tinted so its mean matches the measured camera colour. None colour ->
+    untinted texture (safe default when the camera never saw the surface)."""
+    if rgb255 is None:
+        return pbr_material(base_name, tex, **kw)
+    target = _albedo(rgb255, kind)
+    tint = np.clip(_srgb2lin(target) / np.maximum(_srgb2lin(tex_mean(tex)), 1e-3), 0.25, 3.0)
+    q = tuple(int(round(v * 20)) for v in target)  # bucket colours so similar buildings share a material
+    return pbr_material(f"{base_name}_{q[0]:02d}{q[1]:02d}{q[2]:02d}", tex, tint=tuple(float(x) for x in tint), **kw)
+
+
 def build_road(L, rs, C):
     road = L["road"]
     cl = np.asarray(road["centerline"], dtype=np.float64)
@@ -191,8 +235,14 @@ def build_road(L, rs, C):
     asphalt = pbr_material("M_Asphalt", "asphalt", normal_strength=0.8)
     paint = pbr_material("M_Marking_White", "marking_paint")
     yellow = pbr_material("M_Marking_Yellow", "marking_paint", tint=(0.95, 0.72, 0.1))
-    curb = pbr_material("M_Curb_Saudi", "curb_saudi")
-    pav = pbr_material("M_Pavers", "pavers", normal_strength=1.2)
+    pal = L.get("palette") or {}
+    measured = "markings" in L  # layouts from s4_appearance carry measured style; older layouts keep the defaults
+    if measured:
+        curb = measured_material("M_Curb", "concrete", pal.get("curb"), "curb")
+        pav = measured_material("M_Sidewalk", "concrete", pal.get("sidewalk"), "sidewalk", normal_strength=1.0)
+    else:
+        curb = pbr_material("M_Curb_Saudi", "curb_saudi")
+        pav = pbr_material("M_Pavers", "pavers", normal_strength=1.2)
 
     # Road: 7 columns across with a 2% cross-fall crown
     fr = [-1.0, -0.66, -0.33, 0.0, 0.33, 0.66, 1.0]
@@ -231,9 +281,19 @@ def build_road(L, rs, C):
         if faces:
             mesh_object(name, verts, faces, uvs, [mat], collection=C["road"])
 
-    line_strip("Road_Marking_EdgeL", lambda i: lw[i] - 0.35, 0.15, yellow)
-    line_strip("Road_Marking_EdgeR", lambda i: -(rw[i] - 0.35), 0.15, yellow)
-    line_strip("Road_Marking_Centre", lambda i: 0.0, 0.15, paint, dash=(9.0, 3.0))
+    if measured:
+        # only paint the LiDAR found (retro-reflective bands); faded paint -> blended toward the asphalt
+        for k, mk in enumerate(L.get("markings", [])):
+            strength = float(np.clip((mk.get("intensity_ratio", 2.0) - 1.4) / 1.2, 0.15, 1.0))
+            g = 0.30 + 0.62 * strength
+            mat = pbr_material(f"M_Marking_{int(strength * 100):03d}", "marking_paint", tint=(g / 0.92,) * 3)
+            off = float(mk["offset_m"])
+            line_strip(f"Road_Marking_{k:02d}", lambda i, off=off: off, 0.15, mat,
+                       dash=(9.0, 3.0) if mk.get("style") == "dashed" else None)
+    else:
+        line_strip("Road_Marking_EdgeL", lambda i: lw[i] - 0.35, 0.15, yellow)
+        line_strip("Road_Marking_EdgeR", lambda i: -(rw[i] - 0.35), 0.15, yellow)
+        line_strip("Road_Marking_Centre", lambda i: 0.0, 0.15, paint, dash=(9.0, 3.0))
 
     # Curbs + sidewalks on both sides (gaps where a bridge pier stands on the sidewalk are fine)
     sw = float(L["sidewalk"]["width_m"])
@@ -291,7 +351,9 @@ def build_objects(L, rs, C, rng, road_half):
     glass = solid_material("M_Bridge_Glass", (0.6, 0.72, 0.78), rough=0.05, transmission=0.85)
     poly_roof = solid_material("M_Bridge_Roof", (0.85, 0.88, 0.9), rough=0.25, transmission=0.4)
 
-    protos = {k: import_asset(k) for k in ("palm_a", "palm_b", "palm_c", "street_light", "jersey_barrier", "shrub")}
+    names = ["palm_a", "palm_b", "palm_c", "street_light", "jersey_barrier", "shrub"]
+    names += [n for n in ("cypress", "broadleaf", "bollard") if os.path.exists(os.path.join(MODEL_DIR, f"{n}.glb"))]
+    protos = {k: import_asset(k) for k in names}
     hidden = coll("_Prototypes")
     for p in protos.values():
         hidden.objects.link(p)
@@ -347,7 +409,7 @@ def build_objects(L, rs, C, rng, road_half):
         idx, dist = rs.nearest(cx, cy)
         on_road = dist < road_half + 0.4
         gz = rs.z(cx, cy)
-        if typ in ("tree", "shrub", "pole", "barrier") and blocked(cx, cy):
+        if typ in ("tree", "shrub", "pole", "barrier", "bollard") and blocked(cx, cy):
             continue
         if typ == "wall":
             pl = o["polyline"]
@@ -359,19 +421,40 @@ def build_objects(L, rs, C, rng, road_half):
             poly = o["footprint"]
             zs = [rs.z(p[0], p[1]) for p in poly]
             z0 = min(zs) - 0.5
-            prism(f"Building_{k('bld'):03d}", poly, z0, max(zs) + max(4.0, o["height"]), facade, C["buildings"],
-                  u_tile=3.6, v_tile=3.6, roof_mat=conc)
+            if "style" in o:  # measured: open-deck car park vs closed facade, tinted with the camera colour
+                tex = "facade_parking" if o["style"] == "open_deck" else "facade_kau"
+                fmat = measured_material(f"M_{tex}", tex, o.get("color"), "facade", normal_strength=1.2)
+                vt = 3.2 if o["style"] == "open_deck" else 3.6
+            else:
+                fmat, vt = facade, 3.6
+            prism(f"Building_{k('bld'):03d}", poly, z0, max(zs) + max(4.0, o["height"]), fmat, C["buildings"],
+                  u_tile=3.6, v_tile=vt, roof_mat=conc)
         elif typ == "canopy":
             ax = np.asarray(o["axis"], float)
             pr = np.array([-ax[1], ax[0]])
             Lc, Wc = o["length"], max(o["width"], 4.5)
             rz = gz + max(2.6, min(o.get("roof_z", 3.2), 4.5))
             nid = k("canopy")
-            for a in np.arange(-Lc / 2, Lc / 2 + 0.01, 5.0):
+            measured_c = "color" in o or "markings" in L
+            steel = measured_material("M_Shade_Steel", "metal_galv", o.get("color"), "steel", metallic=0.8) if measured_c else galv
+            roof_m = steel if measured_c else fabric
+            posts = np.arange(-Lc / 2, Lc / 2 + 0.01, 5.0)
+            for a in posts:
                 for b in (-Wc / 2 + 0.3, Wc / 2 - 0.3):
                     p = np.asarray(o["center"][:2]) + ax * a + pr * b
-                    obox(f"Canopy_{nid:02d}_Post", p, ax, 0.15, 0.15, rs.z(*p) - 0.1, rz, galv, C["props"])
-            obox(f"Canopy_{nid:02d}_Roof", o["center"], ax, Lc + 0.6, Wc + 0.6, rz, rz + 0.08, fabric, C["props"], u_tile=4.0)
+                    obox(f"Canopy_{nid:02d}_Post", p, ax, 0.18, 0.18, rs.z(*p) - 0.1, rz, steel if measured_c else galv, C["props"])
+            if measured_c:  # car-park shade frame: X bracing between posts + beams (as seen in the KAU captures)
+                for b in (-Wc / 2 + 0.3, Wc / 2 - 0.3):
+                    for a0, a1 in zip(posts[:-1], posts[1:]):
+                        p0 = np.asarray(o["center"][:2]) + ax * a0 + pr * b
+                        p1 = np.asarray(o["center"][:2]) + ax * a1 + pr * b
+                        z0, z1 = rs.z(*p0) + 0.4, rz
+                        for (pa, za), (pb, zb) in (((p0, z0), (p1, z1)), ((p0, z1), (p1, z0))):
+                            beam(f"Canopy_{nid:02d}_Brace", (pa[0], pa[1], za), (pb[0], pb[1], zb), 0.05, steel, C["props"])
+                    pa = np.asarray(o["center"][:2]) + ax * (-Lc / 2) + pr * b
+                    pb = np.asarray(o["center"][:2]) + ax * (Lc / 2) + pr * b
+                    beam(f"Canopy_{nid:02d}_Beam", (pa[0], pa[1], rz), (pb[0], pb[1], rz), 0.09, steel, C["props"])
+            obox(f"Canopy_{nid:02d}_Roof", o["center"], ax, Lc + 0.6, Wc + 0.6, rz, rz + 0.08, roof_m, C["props"], u_tile=4.0)
         elif typ == "overhead":
             build_bridge(o, rs, C, conc, galv, glass, poly_roof)
         elif typ == "pier":
@@ -384,12 +467,23 @@ def build_objects(L, rs, C, rng, road_half):
         elif typ == "tree":
             if on_road:
                 continue
-            kind = rng.choice(["palm_a", "palm_b", "palm_c"])
-            nominal = {"palm_a": 10.0, "palm_b": 9.0, "palm_c": 11.0}[kind]
-            h = float(np.clip(o["height"], 4.5, 14.0))
-            sc = h / nominal
-            instance(protos[kind], f"Vegetation_Palm_{k('tree'):03d}", (cx, cy, gz), rng.uniform(0, 2 * math.pi),
-                     (sc * rng.uniform(0.9, 1.1), sc * rng.uniform(0.9, 1.1), sc), C["vegetation"])
+            sp = o.get("species", "palm")
+            if sp not in ("cypress", "broadleaf") or sp not in protos:
+                sp = "palm"
+            if sp == "palm":
+                kind = rng.choice(["palm_a", "palm_b", "palm_c"])
+                nominal = {"palm_a": 10.0, "palm_b": 9.0, "palm_c": 11.0}[kind]
+                h = float(np.clip(o["height"], 4.5, 14.0))
+                sx = sy = h / nominal
+            elif sp == "cypress":
+                kind, h = "cypress", float(np.clip(o["height"], 5.0, 20.0))
+                sx = sy = float(np.clip(o.get("crown", 2.5) / 2.4, 0.7, 1.6))
+            else:
+                kind, h = "broadleaf", float(np.clip(o["height"], 3.0, 13.0))
+                sx = sy = float(np.clip(o.get("crown", 5.0) / 5.8, 0.6, 1.7))
+            sz = h / {"cypress": 12.0, "broadleaf": 8.0}.get(kind, nominal if sp == "palm" else 10.0)
+            instance(protos[kind], f"Vegetation_{sp.capitalize()}_{k('tree'):03d}", (cx, cy, gz), rng.uniform(0, 2 * math.pi),
+                     (sx * rng.uniform(0.9, 1.1), sy * rng.uniform(0.9, 1.1), sz), C["vegetation"])
         elif typ == "shrub":
             if on_road:
                 continue
@@ -402,6 +496,10 @@ def build_objects(L, rs, C, rng, road_half):
                     continue
                 instance(protos["shrub"], f"Vegetation_Shrub_{k('shrub'):03d}", (p[0], p[1], rs.z(*p)),
                          rng.uniform(0, 6.28), (sc * rng.uniform(0.85, 1.15),) * 2 + (sc,), C["vegetation"])
+        elif typ == "bollard":
+            if on_road or "bollard" not in protos:
+                continue
+            instance(protos["bollard"], f"Pole_Bollard_{k('bollard'):03d}", (cx, cy, gz), 0.0, 1.0, C["props"])
         elif typ == "pole":
             if on_road:
                 continue
@@ -419,13 +517,89 @@ def build_objects(L, rs, C, rng, road_half):
     return protos, pole_xy, cnt
 
 
+def beam(name, p0, p1, radius, mat, collection, verts=8):
+    """Cylinder between two 3D points (braces, hangers, arch ribs)."""
+    p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+    dv = p1 - p0
+    ln = float(np.linalg.norm(dv))
+    if ln < 1e-3:
+        return None
+    bpy.ops.mesh.primitive_cylinder_add(vertices=verts, radius=radius, depth=ln, location=tuple((p0 + p1) / 2))
+    cyl = bpy.context.active_object
+    cyl.rotation_mode = "QUATERNION"
+    cyl.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(Vector(tuple(dv / ln)))
+    cyl.name = name
+    cyl.data.materials.append(mat)
+    for cc in list(cyl.users_collection):
+        cc.objects.unlink(cyl)
+    collection.objects.link(cyl)
+    return cyl
+
+
 def place_light(proto, rs, x, y, gz, name, collection):
     i, _ = rs.nearest(x, y)
     tx, ty = rs.cl[i, 0] - x, rs.cl[i, 1] - y
     return instance(proto, name, (x, y, gz), math.atan2(ty, tx), 1.0, collection)
 
 
+def build_arch_bridge(o, rs, C, conc, glass):
+    """Measured tied-arch footbridge: one steel arch rib (apex / span / centre from the LiDAR fit) in the walkway
+    plane, vertical hangers, and an enclosed box walkway (solid lower panels, glazed band, metal roof)."""
+    arc = o["arch"]
+    ax = np.asarray(o["axis"], float)
+    ax /= np.linalg.norm(ax)
+    pr = np.array([-ax[1], ax[0]])
+    c = np.asarray(o["center"][:2])
+    gz = rs.z(*c)
+    steel = measured_material("M_Bridge_Steel", "metal_galv", o.get("color"), "steel", metallic=0.85)
+    panel = measured_material("M_Bridge_Panel", "metal_galv", o.get("color"), "concrete", metallic=0.4)
+    Lb = float(o["length"]) + 4.0
+    Wb = float(np.clip(o["width"], 3.5, 6.0))
+    zc = gz + float(o["clearance"])
+    deck_t, wall_h = 0.7, 2.7
+    obox("Bridge_Deck", c, ax, Lb, Wb, zc, zc + deck_t, conc, C["bridge"], u_tile=3.0)
+    zt = zc + deck_t
+    for side in (-1, 1):
+        p = c + pr * side * (Wb / 2 - 0.06)
+        tag = "L" if side > 0 else "R"
+        obox(f"Bridge_Panel_{tag}", p, ax, Lb, 0.12, zt, zt + 1.0, panel, C["bridge"], u_tile=2.0)
+        obox(f"Bridge_Glazing_{tag}", p, ax, Lb, 0.04, zt + 1.0, zt + 2.3, glass, C["bridge"])
+        obox(f"Bridge_Fascia_{tag}", p, ax, Lb, 0.14, zt + 2.3, zt + wall_h, panel, C["bridge"], u_tile=2.0)
+        for a in np.arange(-Lb / 2, Lb / 2 + 0.01, 3.0):
+            obox(f"Bridge_Mullion_{tag}", p + ax * a, ax, 0.1, 0.16, zt, zt + wall_h, steel, C["bridge"])
+    obox("Bridge_Roof", c, ax, Lb + 0.4, Wb + 0.4, zt + wall_h, zt + wall_h + 0.25, panel, C["bridge"], u_tile=2.0)
+    # arch rib: circle through both springings (ground level) and the measured apex
+    half, f = 0.5 * float(arc["span_m"]), float(arc["apex_m"])
+    R = (half * half + f * f) / (2 * f)
+    zcen = gz + f - R
+    uc = c + ax * float(arc.get("center_offset_m", 0.0))
+    th0 = math.asin(min(1.0, half / R))
+    n_seg = 48
+    pts = []
+    for i in range(n_seg + 1):
+        th = -th0 + 2 * th0 * i / n_seg
+        u = R * math.sin(th)
+        p = uc + ax * u
+        pts.append((p[0], p[1], zcen + R * math.cos(th)))
+    for i in range(n_seg):
+        beam(f"Bridge_ArchRib_{i:02d}", pts[i], pts[i + 1], 0.42, steel, C["bridge"], verts=12)
+    for end in (pts[0], pts[-1]):
+        obox("Bridge_ArchFooting", end[:2], ax, 2.2, 2.2, rs.z(end[0], end[1]) - 0.5, rs.z(end[0], end[1]) + 0.6, conc, C["bridge"])
+    # hangers wherever the rib is above the walkway roof and over the deck
+    top = zt + wall_h + 0.25
+    for a in np.arange(-Lb / 2 + 1.5, Lb / 2 - 1.4, 3.0):
+        u = (c + ax * a - uc) @ ax
+        if abs(u) >= R:
+            continue
+        zr = zcen + math.sqrt(R * R - u * u)
+        if zr > top + 0.8:
+            p = c + ax * a
+            beam("Bridge_Hanger", (p[0], p[1], top), (p[0], p[1], zr - 0.3), 0.05, steel, C["bridge"])
+
+
 def build_bridge(o, rs, C, conc, galv, glass, roof):
+    if o.get("arch", {}).get("is_arch"):
+        return build_arch_bridge(o, rs, C, conc, glass)
     ax = np.asarray(o["axis"], float)
     ax /= np.linalg.norm(ax)
     pr = np.array([-ax[1], ax[0]])
@@ -544,6 +718,7 @@ def main():
     ap.add_argument("--out-prefix", required=True, help="e.g. runs/X/X -> X_carla.fbx, X_carla.blend, X_map.glb")
     ap.add_argument("--qa-dir", default="")
     ap.add_argument("--render-qa", action="store_true")
+    ap.add_argument("--reference-views", default="", help="reference_views.json: render the map from real camera poses")
     ap.add_argument("--chase", action="store_true",
                     help="render the sped-up QCar2 drive video (qa_drive_speedup.mp4) along the whole road")
     ap.add_argument("--video-step-m", type=float, default=0.75, help="metres driven between video frames")
@@ -650,10 +825,50 @@ def main():
 
     bpy.ops.wm.save_as_mainfile(filepath=blend_out)
 
+    if a.reference_views and os.path.exists(a.reference_views):
+        render_reference_views(scene, a.reference_views, out_dir)
     if a.chase:
         render_chase(scene, cam, rs, c, n, s, zc, out_dir, a)
         bpy.ops.wm.save_as_mainfile(filepath=blend_out)
     print("GAME_BUILDER_OK")
+
+
+def render_reference_views(scene, ref_json, out_dir, scale=0.25, samples=16):
+    """Render the map from the exact poses of real QCar2 camera frames (equidistant fisheye approximating the
+    OpenCV fisheye lens) -> ref_render_<k>.png, compared with the photos in Stage 7."""
+    refs = json.load(open(ref_json, encoding="utf-8"))
+    cam_d = bpy.data.cameras.new("RefCam")
+    cam_o = bpy.data.objects.new("RefCam", cam_d)
+    scene.collection.objects.link(cam_o)
+    prev_cam, prev = scene.camera, (scene.render.resolution_x, scene.render.resolution_y, scene.cycles.samples)
+    scene.camera = cam_o
+    for k, r in enumerate(refs):
+        try:
+            cam_d.type = "PANO"
+            try:
+                cam_d.panorama_type = "FISHEYE_EQUIDISTANT"
+                cam_d.fisheye_fov = min(math.pi * 1.1, r["width"] / r["fx"])
+            except AttributeError:  # older API
+                cam_d.cycles.panorama_type = "FISHEYE_EQUIDISTANT"
+                cam_d.cycles.fisheye_fov = min(math.pi * 1.1, r["width"] / r["fx"])
+        except Exception as e:
+            print("fisheye camera unavailable, using perspective:", e)
+            cam_d.type = "PERSP"
+            cam_d.angle = 2 * math.atan(r["width"] / (2 * r["fx"]))
+        R_wc = np.asarray(r["R_cw"]).T @ np.diag([1.0, -1.0, -1.0])  # OpenCV (x right, y down, z fwd) -> Blender
+        M = np.eye(4)
+        M[:3, :3] = R_wc
+        M[:3, 3] = r["C"]
+        from mathutils import Matrix
+        cam_o.matrix_world = Matrix(M.tolist())
+        scene.render.resolution_x = int(r["width"] * scale)
+        scene.render.resolution_y = int(r["height"] * scale)
+        scene.cycles.samples = samples
+        scene.render.image_settings.file_format = "PNG"
+        scene.render.filepath = os.path.join(out_dir, f"ref_render_{k}.png")
+        bpy.ops.render.render(write_still=True)
+    scene.camera = prev_cam
+    scene.render.resolution_x, scene.render.resolution_y, scene.cycles.samples = prev
 
 
 def _find_winget_ffmpeg():

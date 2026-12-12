@@ -12,6 +12,8 @@ A preview sheet assets/models/asset_preview.png is rendered at the end.
 """
 
 import math
+
+import numpy as np
 import os
 import random
 import sys
@@ -224,6 +226,76 @@ def build_shrub(name="shrub", seed=3):
     return join(parts, name)
 
 
+# ------------------------------------------------------------------------------- cypress / broadleaf / bollard
+
+def _cards_ring(name, z, r, h, n, leaf, rnd, tilt=0.0):
+    parts = []
+    for k in range(n):
+        az = math.pi * k / n + rnd.uniform(-0.2, 0.2)
+        dx, dy = math.cos(az) * r, math.sin(az) * r
+        v = [(-dx, -dy, z), (dx, dy, z), (dx + tilt, dy, z + h), (-dx + tilt, -dy, z + h)]
+        parts.append(mesh_object(f"{name}{k}", v, [(0, 1, 2, 3)], [[(0, 0), (1, 0), (1, 1), (0, 1)]], [leaf]))
+    return parts
+
+
+def build_cypress(name="cypress", seed=5, height=12.0):
+    """Italian-cypress style columnar conifer (KAU car-park rows): spindle crown of leaf cards + dense core."""
+    rnd = random.Random(seed)
+    bark = pbr_material("M_Palm_Bark", "palm_bark", normal_strength=1.0)
+    leaf = pbr_material("M_Cypress_Leaf", "shrub_leaf", alpha_clip=True, tint=(0.55, 0.75, 0.55))
+    core = solid_material("M_Cypress_Core", (0.035, 0.07, 0.03), rough=0.95)
+    parts = [tube(f"{name}_trunk", [(0, 0, 0), (0, 0, 1.4)], [0.2, 0.16], 10, bark)]
+    zs = [float(z) for z in np.linspace(0.9, height, 22)]
+    prof = [max(0.12, 1.15 * math.sin(math.pi * min(1.0, (z - 0.6) / (height - 0.4))) ** 0.8 * (1.0 - 0.35 * z / height))
+            for z in zs]
+    parts.append(tube(f"{name}_core", [(0, 0, z) for z in zs], [0.75 * r for r in prof], 12, core))
+    for i, (z, r) in enumerate(zip(zs[:-1], prof[:-1])):
+        parts += _cards_ring(f"{name}_c{i}_", z - 0.2, r * 1.05, (zs[1] - zs[0]) * 1.8, 3, leaf, rnd)
+    return join(parts, name)
+
+
+def build_broadleaf(name="broadleaf", seed=9, height=8.0):
+    """Rounded broadleaf shade tree (ficus / neem type): trunk + 3 limbs + clumped crown of leaf cards."""
+    rnd = random.Random(seed)
+    bark = pbr_material("M_Palm_Bark", "palm_bark", normal_strength=1.0)
+    leaf = pbr_material("M_Broadleaf_Leaf", "shrub_leaf", alpha_clip=True)
+    core = solid_material("M_Broadleaf_Core", (0.05, 0.09, 0.035), rough=0.95)
+    tz = height * 0.38
+    parts = [tube(f"{name}_trunk", [(0, 0, 0), (0.05, 0, tz * 0.6), (0, 0.05, tz)], [0.24, 0.2, 0.16], 10, bark)]
+    cr = height * 0.36
+    cz = tz + cr * 0.85
+    for k in range(3):
+        az = 2 * math.pi * k / 3 + rnd.uniform(-0.3, 0.3)
+        end = (math.cos(az) * cr * 0.6, math.sin(az) * cr * 0.6, cz + rnd.uniform(-0.3, 0.6))
+        parts.append(tube(f"{name}_limb{k}", [(0, 0.05, tz), end], [0.13, 0.06], 8, bark))
+    for k in range(9):
+        az, el = rnd.uniform(0, 2 * math.pi), rnd.uniform(-0.3, 0.9)
+        rr = cr * rnd.uniform(0.45, 0.7)
+        cx, cy, czz = math.cos(az) * cr * 0.55 * math.cos(el), math.sin(az) * cr * 0.55 * math.cos(el), cz + math.sin(el) * cr * 0.45
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=rr * 0.7, location=(cx, cy, czz))
+        s = bpy.context.active_object
+        s.scale = (1, 1, 0.75)
+        s.data.materials.append(core)
+        parts.append(s)
+        for j in range(5):
+            a2 = rnd.uniform(0, math.pi)
+            dx, dy = math.cos(a2) * rr, math.sin(a2) * rr
+            z0 = czz - rr * 0.6
+            v = [(cx - dx, cy - dy, z0), (cx + dx, cy + dy, z0), (cx + dx, cy + dy, z0 + rr * 1.3), (cx - dx, cy - dy, z0 + rr * 1.3)]
+            parts.append(mesh_object(f"{name}_c{k}_{j}", v, [(0, 1, 2, 3)], [[(0, 0), (1, 0), (1, 1), (0, 1)]], [leaf]))
+    return join(parts, name)
+
+
+def build_bollard(name="bollard"):
+    """White concrete/steel sidewalk bollard with a grey reflective band (0.9 m)."""
+    white = solid_material("M_Bollard_White", (0.82, 0.82, 0.8), rough=0.5)
+    band = solid_material("M_Bollard_Band", (0.35, 0.36, 0.38), rough=0.3, metallic=0.4)
+    parts = [tube(f"{name}_body", [(0, 0, 0), (0, 0, 0.72)], [0.11, 0.11], 16, white, v_scale=0.3),
+             tube(f"{name}_band", [(0, 0, 0.72), (0, 0, 0.8)], [0.112, 0.112], 16, band, v_scale=0.3),
+             tube(f"{name}_cap", [(0, 0, 0.8), (0, 0, 0.88), (0, 0, 0.9)], [0.11, 0.09, 0.02], 16, white, v_scale=0.3)]
+    return join(parts, name)
+
+
 # -------------------------------------------------------------------------------------------- qcar2
 
 def box(name, cx, cy, cz, sx, sy, sz, mat):
@@ -257,13 +329,13 @@ def main():
         ob = build_palm(nm, seed, h)
         export_glb([ob], nm)
         made.append(ob)
-    for builder in (build_street_light, build_jersey, build_shrub, build_qcar2):
+    for builder in (build_street_light, build_jersey, build_shrub, build_cypress, build_broadleaf, build_bollard, build_qcar2):
         ob = builder()
         export_glb([ob], ob.name)
         made.append(ob)
 
     # Preview sheet
-    xs = [0, 7, 14, 22, 28, 32, 35]
+    xs = [0, 7, 14, 22, 28, 32, 36, 41, 48, 52]
     for ob, x in zip(made, xs):
         ob.location = (x, 0, 0)
     made[-1].scale = (6, 6, 6)  # qcar2 is tiny; enlarge in preview only
@@ -274,8 +346,8 @@ def main():
                 [[(0, 0), (1, 0), (1, 1), (0, 1)]], [gm])
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     scene.collection.objects.link(cam)
-    cam.location = (17, -34, 7)
-    cam.rotation_euler = (Vector((17, 0, 4.5)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+    cam.location = (26, -52, 8)
+    cam.rotation_euler = (Vector((26, 0, 4.5)) - cam.location).to_track_quat("-Z", "Y").to_euler()
     cam.data.lens = 30
     scene.camera = cam
     enable_gpu(scene)

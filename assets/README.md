@@ -8,11 +8,14 @@ missing files.
 
 | Path | Built by | Content |
 | --- | --- | --- |
-| `textures/<name>_{albedo,rough,normal}.png` | `python assets/make_textures.py` | 1024 px tileable PBR sets: `asphalt`, `asphalt_parking`, `curb_saudi` (black/yellow), `pavers`, `facade_kau`, `facade_glass`, `plaster_wall`, `concrete`, `palm_bark`, `palm_leaf` (RGBA cut-out), `shrub_leaf`, `metal_galv`, `shade_fabric`, `sand`, `marking_paint` |
+| `textures/<name>_{albedo,rough,normal}.png` | `python assets/make_textures.py` | 1024 px tileable PBR sets: `asphalt`, `asphalt_parking`, `curb_saudi` (black/yellow), `pavers`, `facade_kau`, `facade_parking` (open-deck car park), `facade_glass`, `plaster_wall`, `concrete`, `palm_bark`, `palm_leaf` (RGBA cut-out), `shrub_leaf`, `metal_galv`, `shade_fabric`, `sand`, `marking_paint` |
 | `models/palm_a/b/c.glb` | Blender: `assets/build_assets.py` | Date palms with curved trunks, frond crowns and alpha-clipped leaflets (3 variants) |
 | `models/street_light.glb` | 〃 | Galvanised single-arm street light (~9 m) |
 | `models/jersey_barrier.glb` | 〃 | New Jersey profile concrete barrier, 3 m |
 | `models/shrub.glb` | 〃 | Clipped shrub / hedge unit |
+| `models/cypress.glb` | 〃 | Columnar cypress (spindle crown), chosen when a tree measures slender |
+| `models/broadleaf.glb` | 〃 | Rounded broadleaf shade tree |
+| `models/bollard.glb` | 〃 | White sidewalk bollard with grey band (0.9 m) |
 | `models/qcar2.glb` | 〃 | Simplified Quanser QCar2 (video and preview only, not exported to CARLA) |
 | `models/asset_preview.png` | 〃 | Turntable-style preview of all models |
 

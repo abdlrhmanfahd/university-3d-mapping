@@ -44,14 +44,20 @@ def find_blender(cfg):
     return ""
 
 
+REQUIRED_TEXTURES = ("asphalt", "asphalt_parking", "curb_saudi", "pavers", "facade_kau", "facade_parking", "facade_glass",
+                     "plaster_wall", "concrete", "palm_bark", "palm_leaf", "shrub_leaf", "metal_galv", "shade_fabric",
+                     "sand", "marking_paint")
+REQUIRED_MODELS = ("palm_a", "palm_b", "palm_c", "street_light", "jersey_barrier", "shrub", "cypress", "broadleaf",
+                   "bollard", "qcar2")
+
+
 def ensure_assets(repo_dir, blender_exe):
-    """Build the texture + 3D asset library on first use (both are deterministic and cached in assets/)."""
-    tex = os.path.join(repo_dir, "assets", "textures", "asphalt_albedo.png")
-    if not os.path.exists(tex):
+    """Build the texture + 3D asset library when any required file is missing (deterministic, cached in assets/)."""
+    tdir, mdir = os.path.join(repo_dir, "assets", "textures"), os.path.join(repo_dir, "assets", "models")
+    if any(not os.path.exists(os.path.join(tdir, f"{n}_albedo.png")) for n in REQUIRED_TEXTURES):
         print("[Assets] Generating PBR texture library (assets/make_textures.py)...")
         subprocess.run([sys.executable, os.path.join(repo_dir, "assets", "make_textures.py")], check=True)
-    glb = os.path.join(repo_dir, "assets", "models", "palm_a.glb")
-    if not os.path.exists(glb):
+    if any(not os.path.exists(os.path.join(mdir, f"{n}.glb")) for n in REQUIRED_MODELS):
         print("[Assets] Building 3D asset library (assets/build_assets.py)...")
         subprocess.run([blender_exe, "--background", "--python", os.path.join(repo_dir, "assets", "build_assets.py")], check=True)
 
@@ -68,6 +74,49 @@ def _img_stats(path):
         import numpy as _np
         a = _np.asarray(Image.open(path).convert("L"), dtype=float)
         return float(a.mean()), float(a.std())
+
+
+def reference_compare(run_dir, grid=(4, 3)):
+    """Real photo vs render from the same pose: mean CIE76 colour difference over a grid of cells below the
+    horizon band (sky differs by time of day), plus a side-by-side image qa_reference_compare.png."""
+    import cv2
+    import numpy as np
+    rj = os.path.join(run_dir, "reference_views.json")
+    if not os.path.exists(rj):
+        return None
+    refs = json.load(open(rj, encoding="utf-8"))
+    rows, dEs = [], []
+    for k, r in enumerate(refs):
+        rp = os.path.join(run_dir, f"ref_render_{k}.png")
+        real = cv2.imread(r["image"], cv2.IMREAD_COLOR)
+        ren = cv2.imread(rp, cv2.IMREAD_COLOR)
+        if real is None or ren is None:
+            continue
+        H, W = ren.shape[:2]
+        g = np.asarray(r.get("wb_gains", [1, 1, 1]), np.float32)[::-1]  # gains are RGB, OpenCV is BGR
+        real = np.clip(cv2.resize(real, (W, H), interpolation=cv2.INTER_AREA).astype(np.float32) * g, 0, 255).astype(np.uint8)
+        lab_a = cv2.cvtColor(real.astype(np.float32) / 255.0, cv2.COLOR_BGR2Lab)
+        lab_b = cv2.cvtColor(ren.astype(np.float32) / 255.0, cv2.COLOR_BGR2Lab)
+        valid = ren.max(axis=2) > 4
+        valid[: int(H * 0.40)] = False  # ignore sky / horizon band
+        y0 = int(H * 0.40)
+        for gy in range(grid[1]):
+            for gx in range(grid[0]):
+                ys = slice(y0 + gy * (H - y0) // grid[1], y0 + (gy + 1) * (H - y0) // grid[1])
+                xs = slice(gx * W // grid[0], (gx + 1) * W // grid[0])
+                m = valid[ys, xs]
+                if m.sum() < 50:
+                    continue
+                dEs.append(float(np.linalg.norm(lab_a[ys, xs][m].mean(0) - lab_b[ys, xs][m].mean(0))))
+        pan = np.hstack([real, ren])
+        for txt, x in (("REAL (white-balanced)", 8), ("RENDER (same pose)", W + 8)):
+            cv2.putText(pan, txt, (x, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 3, cv2.LINE_AA)
+            cv2.putText(pan, txt, (x, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+        rows.append(pan)
+    if not rows:
+        return None
+    cv2.imwrite(os.path.join(run_dir, "qa_reference_compare.png"), np.vstack(rows))
+    return round(float(np.mean(dEs)), 1) if dEs else None
 
 
 def qa_gates(run_dir, run_name, want_video=False):
@@ -121,6 +170,9 @@ def qa_gates(run_dir, run_name, want_video=False):
         fp = os.path.join(run_dir, f)
         sz = os.path.getsize(fp) / 1e6 if os.path.exists(fp) else 0
         gate(f"file_{f.split('.')[-1]}", f"{sz:.2f} MB", f">= {mb} MB", sz >= mb)
+    dE = reference_compare(run_dir)
+    if dE is not None:
+        gate("reference_colour_dE", dE, "< 30 (real photo vs render, same pose)", dE < 30)
     if want_video:
         fp = os.path.join(run_dir, "qa_drive_speedup.mp4")
         sz = os.path.getsize(fp) / 1e6 if os.path.exists(fp) else 0
@@ -188,7 +240,7 @@ def package(run_dir, run_name, repo_dir, layout_json):
                    os.path.join(run_dir, "QA_REPORT.md"), os.path.join(run_dir, "qa_gates.json")] + extras:
             if fp and os.path.exists(fp):
                 zf.write(fp, arcname=os.path.basename(fp))
-        for f in ("qa_road_view.png", "qa_bridge_view.png", "qa_overview.png", "qa_topdown.png"):
+        for f in ("qa_road_view.png", "qa_bridge_view.png", "qa_overview.png", "qa_topdown.png", "qa_reference_compare.png"):
             fp = os.path.join(run_dir, f)
             if os.path.exists(fp):
                 zf.write(fp, arcname=f"qa/{f}")
@@ -197,7 +249,7 @@ def package(run_dir, run_name, repo_dir, layout_json):
 
 
 def run_game_pipeline(cloud_path, traj_path, run_dir, run_name, cfg, repo_dir, from_stage=1, to_stage=7,
-                      force=False, render_qa=True, chase=False, samples=None):
+                      force=False, render_qa=True, chase=False, samples=None, session_dir=None):
     os.makedirs(run_dir, exist_ok=True)
     mf = load_manifest(run_dir)
 
@@ -231,7 +283,10 @@ def run_game_pipeline(cloud_path, traj_path, run_dir, run_name, cfg, repo_dir, f
 
     layout_json = os.path.join(run_dir, "scene_layout.json")
     if todo(4):
-        layout_json, _, st4 = run_stage_4_game(seg, traj_lvl, run_dir, cfg, clean_ply=clean)
+        from pipeline.stages.s4_appearance import find_camera_source
+        cam_src = find_camera_source(traj_path, session_dir, repo_dir, cfg)
+        print(f"[Stage 4] Camera frames for colour: {cam_src['images_index'] if cam_src else 'none found (neutral colours)'}")
+        layout_json, _, st4 = run_stage_4_game(seg, traj_lvl, run_dir, cfg, clean_ply=clean, cam_src=cam_src)
         mark_stage_done(run_dir, STAGE_KEYS[4], st4)
 
     if todo(5):
@@ -251,6 +306,9 @@ def run_game_pipeline(cloud_path, traj_path, run_dir, run_name, cfg, repo_dir, f
                "--sun-azim", str(float(bcfg.get("sun_azimuth_deg", 145.0)))]
         if render_qa:
             cmd.append("--render-qa")
+        refv = os.path.join(run_dir, "reference_views.json")
+        if render_qa and os.path.exists(refv):
+            cmd += ["--reference-views", refv]
         if chase:
             cmd.append("--chase")
         print("[Stage 6] Blender game-map build:", " ".join(cmd[:4]), "...")

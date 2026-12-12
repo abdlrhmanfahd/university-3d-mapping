@@ -94,7 +94,8 @@ def main():
     print(f"=== Game map '{a.run_name}' | stages {a.from_stage}..{a.to_stage} ===")
     out = run_game_pipeline(os.path.abspath(cloud), os.path.abspath(traj), run_dir, a.run_name, cfg, REPO,
                             from_stage=a.from_stage, to_stage=a.to_stage, force=a.force,
-                            render_qa=not a.no_render, chase=a.chase, samples=a.samples or None)
+                            render_qa=not a.no_render, chase=a.chase, samples=a.samples or None,
+                            session_dir=a.session or None)
     # exit 2 = built but an automatic QA gate failed -> only then does a human/agent need to look
     sys.exit(2 if out.get("qa_pass") is False else 0)
 

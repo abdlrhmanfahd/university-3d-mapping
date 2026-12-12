@@ -133,6 +133,32 @@ def pavers(S, rng):
     return alb, 0.72 + 0.18 * n, h
 
 
+def facade_parking(S, rng):
+    """Open-deck car-park facade (KAU street parking structures), one tile = 3.6 m wide x 3.2 m (one deck):
+    light neutral plaster spandrel band (bottom 45%), long dark horizontal opening above it with a thin
+    steel guard rail, slim column every tile. Kept near-neutral so the measured camera colour can tint it."""
+    v, u = np.mgrid[0:S, 0:S] / S
+    v = 1.0 - v
+    n = fbm(S, rng, 6, 4)
+    alb = np.broadcast_to(np.array([0.86, 0.84, 0.80]), (S, S, 3)) * (0.9 + 0.14 * n)[..., None]
+    alb = alb.copy()
+    h = 0.5 + 0.08 * n
+    rough = 0.82 + 0.08 * n
+    opening = (v > 0.45) & (v < 0.93) & (u > 0.07) & (u < 0.93)
+    depth = np.clip((v - 0.45) / 0.48, 0, 1)
+    alb[opening] = np.stack([0.05 + 0.05 * depth[opening]] * 3, -1) + 0.02 * n[opening][:, None]
+    rough[opening] = 0.9
+    h[opening] -= 0.45
+    rail = opening & ((np.abs(v - 0.62) < 0.006) | (np.abs(v - 0.55) < 0.004))
+    alb[rail] = [0.45, 0.45, 0.46]
+    h[rail] += 0.3
+    drip = (v > 0.42) & (v < 0.45)
+    alb[drip] *= 0.8
+    stain = (v < 0.45) & (fbm(S, rng, 5, 8, aniso=(1.0, 4.0)) > 0.72)
+    alb[stain] *= 0.9
+    return alb, rough, h
+
+
 def facade_kau(S, rng):
     """Sand-stone plaster facade, one tile = 3.6 m wide x 3.6 m (one storey, one bay):
     recessed vertical window with a dark-bronze frame, stone sill, horizontal floor band and
@@ -311,6 +337,7 @@ def main():
     save("curb_saudi", *curb_saudi(S, rng), nstrength=3)
     save("pavers", *pavers(S, rng), nstrength=5)
     save("facade_kau", *facade_kau(S, rng), nstrength=6)
+    save("facade_parking", *facade_parking(S, rng), nstrength=6)
     save("facade_glass", *facade_glass(S, rng), nstrength=3)
     save("plaster_wall", *plaster_wall(S, rng), nstrength=4)
     save("concrete", *concrete(S, rng), nstrength=4)

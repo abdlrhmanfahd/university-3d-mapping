@@ -128,6 +128,30 @@ KAU counts: 15 building blocks, 88 trees, 81 shrubs, 33 walls, 18 poles, 4 canop
 
 ![layout](images/game_layout_preview.png)
 
+## 5b. Measured appearance (`s4_appearance.py`) — no manual styling
+
+Code does not "understand" photos, so appearance is **measured**:
+
+| What | How it is measured | Result on KAU |
+| --- | --- | --- |
+| Real colours | LiDAR points projected into the QCar2 fisheye frames (FAST-LIO pose + `calib_final.json`, z-buffer occlusion, ~116 frames), weighted mean over views, white-balanced on the asphalt | 65 % of points coloured; dawn cast removed (gains 1.66/1.90/1.73) |
+| Bridge type | upper envelope of returns along the bridge axis, traced from the crown outward, circle fit | steel arch, apex 18.7 m, span ≈ 75 m |
+| Tree species | vertical distribution of crown returns (slenderness, fraction of points in the top third, trunk radius) | 32 palm, 13 cypress, 37 broadleaf |
+| Bollards | objects < 0.7 m wide and < 1.4 m tall | 27 |
+| Road markings | narrow high-intensity LiDAR bands (≥ 1.4× neighbours, not on the vehicle's own track); faded paint rendered faded | 3 faint lines |
+| Building type | LiDAR returns found > 1.5 m inside the footprint → open-deck car park; floors = height / 3.2 m | 14 open-deck, 1 closed |
+
+Colours are clamped to plausible albedos (facades near-neutral, because sky light tints vertical walls). If no camera
+frames are found, everything falls back to neutral defaults. Outputs: `appearance.json`, `camera_colour.npz`,
+`reference_views.json`.
+
+**Automatic realism check:** Stage 6 renders the map from 3 real camera poses with a fisheye lens, and Stage 7 writes
+`qa_reference_compare.png` (photo next to render) plus the `reference_colour_dE` gate (mean CIE76 colour difference
+below the horizon).
+
+> Never read colour from the point cloud's RGB fields: FAST-LIO / CloudCompare store an intensity colour map there
+> (LESSONS_LEARNED #30).
+
 ## 6. Scene builder (`blender_game_builder.py`)
 
 * **Road** — cambered asphalt with yellow edge lines and a white 3 m / 9 m dashed centre line. Saudi black/yellow
@@ -207,6 +231,7 @@ Stage 7 runs `qa_gates()` and writes `qa_gates.json`. The verdict goes at the to
 | `vegetation_items` | ≥ 1 | empty scene |
 | `render_*` | exists, std > 12, 15 < mean < 235 | blank, black or burnt-out renders |
 | `file_fbx`, `file_xodr` | exist, FBX ≥ 1 MB | failed export |
+| `reference_colour_dE` | < 30 | render doesn't match the real photos |
 | `drive_video` | > 0.2 MB (with `--chase`) | failed video |
 
 Every mistake found while building this is logged with its guard in [LESSONS_LEARNED.md](LESSONS_LEARNED.md).

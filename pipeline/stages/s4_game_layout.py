@@ -520,7 +520,7 @@ def make_road_surface_fn(road, falloff_m=60.0):
     return fn
 
 
-def run_stage_4_game(seg_outputs, traj_csv, run_dir, cfg, clean_ply=None):
+def run_stage_4_game(seg_outputs, traj_csv, run_dir, cfg, clean_ply=None, cam_src=None):
     from pipeline.stages.s3_outdoor_segment import lookup_dtm
 
     d = np.load(seg_outputs["ground_dtm"])
@@ -531,7 +531,9 @@ def run_stage_4_game(seg_outputs, traj_csv, run_dir, cfg, clean_ply=None):
 
     tr = load_trajectory_csv(traj_csv)
     clean_ply = clean_ply or os.path.join(run_dir, "clean_cloud.ply")
-    xyz, _, _ = load_ply(clean_ply)
+    xyz, inten, _ = load_ply(clean_ply)
+    if inten is None:
+        inten = np.zeros(len(xyz), np.float32)
 
     # Road profile: lowest dense layer under the driven path (robust to the bridge and lower decks)
     cl_xy = _cut_uturns(tr["xyz"][:, :2])
@@ -571,10 +573,12 @@ def run_stage_4_game(seg_outputs, traj_csv, run_dir, cfg, clean_ply=None):
         "terrain": {"mode": "road_extension", "extent_m": float(gcfg.get("terrain_extent_m", 40.0))},
         "objects": objects,
     }
-    counts = {}
-    for o in objects:
-        counts[o["type"]] = counts.get(o["type"], 0) + 1
-    layout["counts"] = counts
+    # measured appearance: camera colours + style classes (bridge arch, tree species, bollards, markings, facades)
+    from pipeline.stages.s4_appearance import run_appearance
+    app = run_appearance(layout, xyz[keep], hag[keep], inten[keep], run_dir, cam_src, tr["xyz"][:, :2])
+    print(f"[Stage 4] Appearance: camera={app.get('camera')} frames={app.get('frames_used', 0)} "
+          f"coloured={app.get('coloured_fraction', 0)} markings={len(app.get('markings') or [])}")
+    counts = layout["counts"]
     out_json = os.path.join(run_dir, "scene_layout.json")
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(layout, f, indent=1)
