@@ -254,6 +254,34 @@ def load_trajectory_csv(csv_path):
     return {"t": t, "xyz": xyz, "heading_deg": hdg}
 
 
+def load_fastlio_mat_pre(path):
+    """Read FAST-LIO2 Log/mat_pre.txt (25 cols: t, euler[3], pos[3], omega[3], vel[3], acc[3], bg[3], ba[3], g[3]).
+
+    Returns dict(t, xyz, heading_deg, gravity) where gravity is the per-pose world-frame gravity
+    estimate (m/s^2). FAST-LIO's world frame is the *first IMU frame*, so on a pitched LiDAR mount it is
+    tilted by the mount angle; gravity tells us by how much.
+    """
+    m = np.loadtxt(path, dtype=np.float64)
+    if m.ndim == 1:
+        m = m[None, :]
+    if m.shape[1] < 7:
+        raise ValueError(f"Unexpected mat_pre.txt column count {m.shape[1]}: {path}")
+    xyz = m[:, 4:7].copy()
+    diffs = np.gradient(xyz[:, :2], axis=0) if len(xyz) > 1 else np.zeros((len(xyz), 2))
+    hdg = np.degrees(np.arctan2(diffs[:, 1], diffs[:, 0]))
+    grav = m[:, -3:].copy() if m.shape[1] >= 25 else None
+    return {"t": m[:, 0].copy(), "xyz": xyz, "heading_deg": hdg, "gravity": grav}
+
+
+def load_trajectory_any(path):
+    """Load a trajectory from a t,x,y,z CSV or a FAST-LIO2 mat_pre.txt."""
+    if path.lower().endswith(".csv"):
+        tr = load_trajectory_csv(path)
+        tr["gravity"] = None
+        return tr
+    return load_fastlio_mat_pre(path)
+
+
 def save_trajectory_csv(csv_path, t, xyz, heading_deg):
     """Write normalized t,x,y,z,heading_deg CSV."""
     os.makedirs(os.path.dirname(os.path.abspath(csv_path)), exist_ok=True)

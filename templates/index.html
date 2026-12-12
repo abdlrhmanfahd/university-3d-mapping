@@ -78,7 +78,7 @@
       align-items: center;
     }
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
-    input[type="text"], input[type="number"], input[type="password"] {
+    input[type="text"], input[type="number"], input[type="password"], select {
       width: 100%;
       padding: 9px 12px;
       border-radius: 8px;
@@ -185,12 +185,25 @@
         </div>
       </div>
 
-      <div class="checks">
+      <div style="margin-top: 10px;">
+        <label for="outputMode">Output Type</label>
+        <select id="outputMode">
+          <option value="game" selected>Game-ready mesh map (road model + 3D palms/lights/barriers, 360&deg; drivable, local CPU)</option>
+          <option value="nurec">NuRec 3DGUT neural reconstruction (.usdz, RunPod GPU)</option>
+        </select>
+      </div>
+      <div id="gameOpts" class="checks">
+        <label><input id="gameChase" type="checkbox" /> Render sped-up QCar2 drive video (.mp4, ~30-45 min on CPU)</label>
+        <label><input id="gameForce" type="checkbox" /> Force re-run of all stages (ignore checkpoints)</label>
+        <label><input id="allowSlam" type="checkbox" /> Allow FAST-LIO2 SLAM if no cached extraction exists (~20 min, WSL)</label>
+      </div>
+
+      <div class="checks" id="nurecOpts">
         <label><input id="autoMask" type="checkbox" checked /> Auto GPU Dynamic Masking (remove moving cars &amp; pedestrians)</label>
         <label><input id="dryRunSlam" type="checkbox" /> Dry-Run SLAM (save Docker/WSL command without running)</label>
       </div>
 
-      <details open>
+      <details open id="runpodBlock">
         <summary>RunPod GPU Cloud Training (`.usdz`)</summary>
         <div class="checks" style="margin-top: 10px;">
           <label><input id="autoRunpod" type="checkbox" /> Auto-Provision RunPod GPU (Create → Train → Download `.usdz` → Auto-Terminate)</label>
@@ -352,6 +365,10 @@
         run_name: document.getElementById('runName').value.trim(),
         out_root: document.getElementById('outRoot').value.trim(),
         auto_mask: document.getElementById('autoMask').checked,
+        output_mode: document.getElementById('outputMode').value,
+        game_chase: document.getElementById('gameChase').checked,
+        game_force: document.getElementById('gameForce').checked,
+        allow_slam: document.getElementById('allowSlam').checked,
         dry_run_slam: document.getElementById('dryRunSlam').checked,
         auto_runpod: document.getElementById('autoRunpod').checked,
         runpod_api_key: document.getElementById('runpodApiKey').value.trim(),
@@ -407,6 +424,15 @@
       }
     }
 
+    function syncOutputMode() {
+      const game = document.getElementById('outputMode').value === 'game';
+      document.getElementById('gameOpts').style.display = game ? '' : 'none';
+      document.getElementById('nurecOpts').style.display = game ? 'none' : '';
+      document.getElementById('runpodBlock').style.display = game ? 'none' : '';
+    }
+    document.getElementById('outputMode').addEventListener('change', syncOutputMode);
+    syncOutputMode();
+
     async function loadRuns(selectName) {
       const res = await fetch('/api/runs');
       const runs = await res.json();
@@ -422,6 +448,7 @@
         div.innerHTML = `
           <div class="title">${r.run_name}</div>
           <div class="badges" style="margin-top:0;">
+            ${r.has_carla_zip ? '<span class="pill ok">Game map</span>' : ''}
             ${r.has_usdz ? '<span class="pill ok">.usdz</span>' : ''}
             ${r.has_3dgs_ply ? '<span class="pill ok">3D Map</span>' : ''}
             ${r.has_preview_mp4 ? '<span class="pill ok">.mp4</span>' : ''}
@@ -442,7 +469,32 @@
       });
     }
 
+    function showGameRunDetails(r) {
+      const qa = document.getElementById('qaViewer');
+      const f = (name) => `/runs/${r.run_name}/${name}`;
+      const links = [
+        r.has_carla_zip ? `<a class="pill ok" href="${f(r.run_name + '_CARLA_Package.zip')}">${r.run_name}_CARLA_Package.zip</a>` : '',
+        r.has_game_fbx ? `<a class="pill info" href="${f(r.run_name + '_carla.fbx')}">_carla.fbx</a>` : '',
+        r.has_xodr ? `<a class="pill info" href="${f(r.run_name + '.xodr')}">.xodr</a>` : '',
+        r.has_game_glb ? `<a class="pill info" href="${f(r.run_name + '_map.glb')}">_map.glb</a>` : '',
+        r.has_layout ? `<a class="pill" href="${f('scene_layout.json')}" target="_blank">scene_layout.json</a>` : '',
+        r.has_game_qa_md ? `<a class="pill" href="${f('QA_REPORT.md')}" target="_blank">QA_REPORT.md</a>` : '',
+      ].filter(Boolean).join('');
+      const imgs = [['qa_road_view.png', r.has_qa_road], ['qa_bridge_view.png', r.has_qa_bridge],
+                    ['qa_overview.png', r.has_qa_overview], ['qa_topdown.png', r.has_qa_topdown]]
+        .filter(x => x[1]).map(x => `<img src="${f(x[0])}?t=${Date.now()}" alt="${x[0]}" style="margin-top:8px;" />`).join('');
+      qa.innerHTML = `
+        <div class="row" style="justify-content: space-between;">
+          <div class="badges" style="margin-top:0;">${links}</div>
+          <button type="button" onclick="openFolder(${JSON.stringify(r.run_dir)})">Open Output Folder</button>
+        </div>
+        ${r.has_chase_mp4 ? `<video controls muted loop style="width:100%;border-radius:6px;border:1px solid var(--border);margin-top:8px;"><source src="${f('qa_drive_speedup.mp4')}" type="video/mp4" /></video>` : ''}
+        ${imgs || '<span class="empty">No QA renders yet for this run.</span>'}
+      `;
+    }
+
     function showRunDetails(r) {
+      if (r.has_carla_zip || r.has_qa_road || r.has_layout) { return showGameRunDetails(r); }
       const qa = document.getElementById('qaViewer');
       const items = [
         r.has_usdz ? `<span class="pill ok">${r.run_name}.usdz Ready</span>` : `<span class="pill warn">.usdz Pending Runpod GPU</span>`,

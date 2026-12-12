@@ -107,6 +107,22 @@ def api_run():
     if not run_name:
         run_name = _suggest_run_name(session_path)
 
+    if (data.get("output_mode") or "nurec") == "game":
+        # Game-ready mesh map (pipeline_game.py): no GPU cloud needed, re-uses cached FAST-LIO2 output
+        cmd = [
+            sys.executable, "-u", os.path.join(REPO_DIR, "pipeline_game.py"),
+            "--session", session_path,
+            "--run-name", run_name,
+            "--out-root", out_root,
+        ]
+        if data.get("game_chase"):
+            cmd.append("--chase")
+        if data.get("game_force"):
+            cmd.append("--force")
+        if data.get("allow_slam"):
+            cmd.append("--allow-slam")
+        return _launch_job(cmd, run_name, out_root, os.environ.copy())
+
     cmd = [
         sys.executable, "-u", os.path.join(REPO_DIR, "pipeline_nurec.py"),
         "--session", session_path,
@@ -141,6 +157,10 @@ def api_run():
     if runpod_api_key:
         child_env["RUNPOD_API_KEY"] = runpod_api_key
 
+    return _launch_job(cmd, run_name, out_root, child_env)
+
+
+def _launch_job(cmd, run_name, out_root, child_env):
     job_id = uuid.uuid4().hex[:10]
     run_dir = os.path.join(out_root, run_name)
     job = {
@@ -243,6 +263,17 @@ def api_runs():
             "has_train_sh": "train_3dgut_remote.sh" in files,
             "has_carla_sh": "run_carla_nurec.sh" in files,
             "has_3dgut_dataset": os.path.isdir(os.path.join(rdir, "3dgut_dataset")),
+            # game-ready mesh map outputs (pipeline_game.py)
+            "has_game_fbx": f"{name}_carla.fbx" in files,
+            "has_game_glb": f"{name}_map.glb" in files,
+            "has_carla_zip": f"{name}_CARLA_Package.zip" in files,
+            "has_qa_road": "qa_road_view.png" in files,
+            "has_qa_overview": "qa_overview.png" in files,
+            "has_qa_bridge": "qa_bridge_view.png" in files,
+            "has_qa_topdown": "qa_topdown.png" in files,
+            "has_chase_mp4": "qa_drive_speedup.mp4" in files,
+            "has_game_qa_md": "QA_REPORT.md" in files,
+            "has_layout": "scene_layout.json" in files,
         })
     runs.sort(key=lambda r: r["mtime"], reverse=True)
     return jsonify(runs)

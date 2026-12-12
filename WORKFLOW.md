@@ -76,3 +76,15 @@ All unclassified perimeter and column segments default strictly to **solid `Wall
    - Renders **3 camera verification views** (`blender_corridor_render.png`, `blender_fire_door_render.png`, `blender_glass_doors_render.png`).
    - Exports `session1_carla.blend` and `session1_carla.fbx` (with embedded textures).
 3. **Verification Gate 3:** Visually sign off on all 3 Blender Cycles renders against their matching reference photos before importing `session1_carla.fbx` into CARLA.
+
+---
+
+## Outdoor game-map cycle (`pipeline_game.py`)
+
+For outdoor streets the six stages above are automated end to end. See [docs/OUTDOOR_GAME_MAP.md](docs/OUTDOOR_GAME_MAP.md).
+
+1. `python pipeline_game.py --session <capture> --run-name <name> [--chase]`
+2. Read the verdict at the top of `runs/<name>/QA_REPORT.md`, or use the exit code: 0 = PASS, 2 = a gate failed.
+3. Only on FAIL: inspect `qa_gates.json` and the renders, fix the cause, and **add a row to [docs/LESSONS_LEARNED.md](docs/LESSONS_LEARNED.md)**
+   with the guard that prevents it next time.
+4. Ship `runs/<name>/<name>_CARLA_Package.zip` to the CARLA server.

@@ -19,3 +19,6 @@ __pycache__/
 Thumbs.db
 .DS_Store
 desktop.ini
+
+# Raw capture sessions (multi-GB bags) stay local
+sessions/

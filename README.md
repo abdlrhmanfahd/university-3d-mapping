@@ -161,10 +161,46 @@ Or pass pre-decoded assets (`--cloud`, `--mat-pre`, `--images-dir`) or `--bag` d
 - **`KAU_Street_01.xodr`**: Sloped multi-lane OpenDRIVE `1.4` road network aligned to the exact Gaussian scene frame.
 - **`train_3dgut_remote.sh` & `run_carla_nurec.sh`**: Self-contained Runpod `nv-tlabs/3dgrut` trainer (with automatic GPU dynamic masking → `KAU_Street_01.usdz`) and CARLA NuRec replay launcher.
 
+### 10. Game-Ready Outdoor CARLA Map (`pipeline_game.py`) — one command, self-checking
+Turns the KAU street capture into a clean, drivable 360° **game-style CARLA map**. Geometry is measured from the LiDAR:
+road, curbs, buildings, the pedestrian bridge, trees and poles. Appearance comes from reusable PBR assets: palms, street lights,
+Jersey barriers, Saudi curbs, KAU facades. Full guide: [docs/OUTDOOR_GAME_MAP.md](docs/OUTDOOR_GAME_MAP.md).
+
+```powershell
+# Reuses the cached SLAM extraction; Stage 7 runs automatic QA gates (exit code 2 = a gate failed)
+python pipeline_game.py --session sessions\Campus_Street --run-name KAU_Campus_Street_Game
+# + sped-up QCar2 drive video over the whole road
+python pipeline_game.py --session sessions\Campus_Street --run-name KAU_Campus_Street_Game --from-stage 6 --force --chase
+```
+
+- **Trajectory-corridor leveling + SLAM integrity guard** (`s1_ingest_level.py`): fits the road under the driven path rather than the lowest points.
+  It detects FAST-LIO2 failures (Z jumps, impossible grades, inconsistent revisits) and crops them, so the road sits at Z≈0 and buildings are vertical (KAU: 22.88° tilt removed).
+- **Layout extraction** (`s4_game_layout.py`): 142 m × 12 m road; bridge found by a vertical-gap test (5.1 m clearance, kept passable);
+  15 building blocks, 88 trees, 81 shrubs, 33 walls, poles and barriers → `scene_layout.json`.
+- **Blender builder** (`pipeline/blender_game_builder.py`): cambered road with markings, curbs and sidewalks, terrain to the horizon, textured buildings,
+  glass-and-steel arch bridge with stair towers, instanced assets. Exports `_carla.fbx`, `_map.glb` and `.xodr`, then `_CARLA_Package.zip`.
+- **Automatic QA gates**: leveling convergence, road grade and bumps, widths, bridge clearance, building heights, render exposure, file sizes. The agent or a person only needs to look when a gate fails.
+  Every error from building this is logged with its guard in [docs/LESSONS_LEARNED.md](docs/LESSONS_LEARNED.md).
+- **Web UI**: `python app.py` → *Output: Game-ready CARLA map*.
+
+| Road view | Bridge (passable) |
+| :---: | :---: |
+| ![Game map road view](docs/images/game_road_view.jpg) | ![Game map bridge](docs/images/game_bridge_view.jpg) |
+| **Overview** | **Asset library** |
+| ![Game map overview](docs/images/game_overview.jpg) | ![Assets](docs/images/game_assets.jpg) |
+
 ## Repository Structure
 
 ```text
 ├── WORKFLOW.md                     # 6-stage Camera+LiDAR verified SOP (zero guesswork)
+├── pipeline.py / pipeline_game.py  # Outdoor pipeline CLI / one-command game-map CLI (QA-gated)
+├── pipeline_nurec.py, app.py       # NuRec 3DGS pipeline / local Flask web UI
+├── pipeline/
+│   ├── stages/                     # s0..s7 stages (s1 leveling+SLAM guard, s4_game_layout, s5 OpenDRIVE ...)
+│   ├── game_map.py                 # Game-map orchestrator, QA gates, CARLA packaging
+│   ├── blender_game_builder.py     # Headless Blender scene builder, FBX/GLB export, QA + drive-video renders
+│   └── blender_common.py           # PBR material / sky helpers shared by Blender scripts
+├── assets/                         # Reusable procedural PBR textures + GLB models (palms, lights, barriers, QCar2)
 ├── carla/
 │   ├── SERVER_SETUP.md             # Linux GPU server CARLA 0.9.15 import & headless guide
 │   ├── session1_corridors.xodr     # OpenDRIVE 1.4 network for the 3 indoor corridors
@@ -188,6 +224,8 @@ Or pass pre-decoded assets (`--cloud`, `--mat-pre`, `--images-dir`) or `--bag` d
 │   ├── export_opendrive.py         # Generates validated OpenDRIVE 1.4 corridor network (.xodr)
 │   └── carla_drive_test.py         # CARLA Python API vehicle + RGB camera + LiDAR test script
 └── docs/
+    ├── OUTDOOR_GAME_MAP.md         # Game-ready outdoor map guide (stages, config, QA gates, CARLA import)
+    ├── LESSONS_LEARNED.md          # Error log: every mistake, root cause, fix and guard
     ├── images/                     # Trajectory map, mesh preview, and Blender/Semantic renders
     └── reference_frames/           # Evenly sampled QCar2 camera frames for PBR texturing
 ```
