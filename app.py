@@ -2,6 +2,7 @@
 """Local Flask Web UI for the Standalone KAU 3D Mapping -> CARLA NuRec Pipeline."""
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -13,6 +14,7 @@ from flask import Flask, jsonify, render_template, request, send_from_directory
 
 from pipeline.runpod_v2 import DEFAULT_GPU_PREFERENCES, RunPodV2Client
 from pipeline.stages.s_bag_extract import check_wsl_container, discover_session_dir
+from scripts.usdz_to_3dgs_ply import convert_usdz_to_3dgs_ply, extract_camera_start
 
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_RUNS_DIR = os.path.join(REPO_DIR, "runs")
@@ -236,6 +238,7 @@ def api_runs():
             "has_qa_md": "NUREC_QA_REPORT.md" in files,
             "has_xodr": f"{name}.xodr" in files,
             "has_usdz": f"{name}.usdz" in files,
+            "has_3dgs_ply": f"{name}_3dgs.ply" in files,
             "has_preview_mp4": f"{name}_preview.mp4" in files,
             "has_train_sh": "train_3dgut_remote.sh" in files,
             "has_carla_sh": "run_carla_nurec.sh" in files,
@@ -248,6 +251,42 @@ def api_runs():
 @app.route("/runs/<path:filepath>")
 def serve_run_file(filepath):
     return send_from_directory(DEFAULT_RUNS_DIR, filepath)
+
+
+@app.route("/viewer/<run_name>")
+def viewer_page(run_name):
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", run_name)
+    rdir = os.path.join(DEFAULT_RUNS_DIR, safe_name)
+    if not os.path.isdir(rdir):
+        return f"Run '{safe_name}' not found.", 404
+
+    ply_name = f"{safe_name}_3dgs.ply"
+    ply_path = os.path.join(rdir, ply_name)
+    usdz_path = os.path.join(rdir, f"{safe_name}.usdz")
+    if not os.path.exists(ply_path):
+        if not os.path.exists(usdz_path):
+            return f"Neither {ply_name} nor {safe_name}.usdz found.", 404
+        convert_usdz_to_3dgs_ply(usdz_path, ply_path)
+
+    cam_json = os.path.join(rdir, f"{safe_name}_camera_start.json")
+    images_txt = os.path.join(rdir, "3dgut_dataset", "sparse", "0", "images.txt")
+    cam_meta = {
+        "camera_up": [0, 0, 1],
+        "initial_pos": [0, -10, 4],
+        "initial_look_at": [0, 10, 1],
+        "cruise_waypoints": [],
+    }
+    if os.path.exists(cam_json):
+        with open(cam_json, "r", encoding="utf-8") as f:
+            cam_meta = json.load(f)
+    elif os.path.exists(images_txt):
+        extracted = extract_camera_start(images_txt)
+        if extracted:
+            cam_meta = extracted
+            with open(cam_json, "w", encoding="utf-8") as f:
+                json.dump(cam_meta, f, indent=2)
+
+    return render_template("viewer.html", run_name=safe_name, ply_name=ply_name, cam_meta=cam_meta)
 
 
 @app.route("/api/open-folder", methods=["POST"])

@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ run_name }} — Interactive 3D Map</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #090d16; color: #e6ecf5;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    #hud {
+      position: fixed; top: 12px; left: 12px; right: 12px; z-index: 20;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 10px 16px; border-radius: 10px;
+      background: rgba(11, 15, 24, 0.84); backdrop-filter: blur(8px);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      flex-wrap: wrap;
+    }
+    .title { font-weight: 700; font-size: 14px; color: #f8fafc; }
+    .keys { font-size: 12px; color: #cbd5e1; }
+    .keys code {
+      background: rgba(255,255,255,0.08); padding: 2px 6px; border-radius: 4px;
+      font-family: ui-monospace, Consolas, monospace; color: #7dd3fc;
+    }
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    button, a.btn {
+      padding: 7px 12px; border-radius: 7px; font-size: 12px; font-weight: 600;
+      border: 1px solid #334155; background: #1e293b; color: #f8fafc;
+      cursor: pointer; text-decoration: none;
+    }
+    button.primary { background: #0284c7; border-color: #38bdf8; }
+    button.active { background: #16a34a; border-color: #4ade80; }
+    #loading {
+      position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; background: #090d16; gap: 12px;
+    }
+    #errBox {
+      display: none; max-width: 540px; padding: 16px; border-radius: 10px;
+      border: 1px solid #ef4444; background: rgba(127, 29, 29, 0.35);
+      font-size: 13px; text-align: center;
+    }
+    #canvasHost { width: 100%; height: 100%; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://esm.sh/three@0.169.0",
+      "@mkkellogg/gaussian-splats-3d": "https://esm.sh/@mkkellogg/gaussian-splats-3d@0.4.6?deps=three@0.169.0"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="hud">
+    <div>
+      <div class="title">KAU Interactive 3D Map — {{ run_name }}</div>
+      <div class="keys">
+        <code>Left-Drag</code> Orbit/Look &nbsp;·&nbsp;
+        <code>Right-Drag</code> Pan &nbsp;·&nbsp;
+        <code>Scroll</code> Zoom &nbsp;·&nbsp;
+        <code>W/A/S/D</code> Fly &nbsp;·&nbsp;
+        <code>Q/E</code> Up/Down
+      </div>
+    </div>
+    <div class="actions">
+      <button id="cruiseBtn" class="primary" type="button">Fly-Through Auto-Cruise</button>
+      <button id="resetBtn" type="button">Reset Camera</button>
+      <a class="btn" href="/runs/{{ run_name }}/{{ ply_name }}" download>Download .ply</a>
+      <a class="btn" href="https://playcanvas.com/supersplat/editor" target="_blank">Open SuperSplat</a>
+      <a class="btn" href="/">Back to Studio</a>
+    </div>
+  </div>
+
+  <div id="loading">
+    <div id="loadMsg">Loading 3D Gaussian Splat World ({{ run_name }})...</div>
+    <div id="errBox"></div>
+  </div>
+  <div id="canvasHost"></div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import * as GaussianSplats3D from '@mkkellogg/gaussian-splats-3d';
+
+    const CAM = {{ cam_meta | tojson }};
+    const PLY_URL = "/runs/{{ run_name }}/{{ ply_name }}";
+
+    const upVec = new THREE.Vector3(...CAM.camera_up).normalize();
+    let viewer = null;
+    let cruising = false;
+    let cruiseT = 0;
+    const keysDown = new Set();
+
+    try {
+      viewer = new GaussianSplats3D.Viewer({
+        rootElement: document.getElementById('canvasHost'),
+        cameraUp: CAM.camera_up,
+        initialCameraPosition: CAM.initial_pos,
+        initialCameraLookAt: CAM.initial_look_at,
+        sharedMemoryForWorkers: false,
+        antialiased: true,
+        sphericalHarmonicsDegree: 2,
+      });
+
+      await viewer.addSplatScene(PLY_URL, {
+        splatAlphaRemovalThreshold: 5,
+        showLoadingUI: false,
+      });
+
+      document.getElementById('loading').style.display = 'none';
+      viewer.start();
+    } catch (err) {
+      document.getElementById('loadMsg').style.display = 'none';
+      const eb = document.getElementById('errBox');
+      eb.style.display = 'block';
+      eb.innerHTML = `<b>WebGL2 Viewer Error:</b> ${err.message || err}<br/><br/>
+        You can download <code>{{ ply_name }}</code> above and drag-and-drop it into
+        <a href="https://playcanvas.com/supersplat/editor" target="_blank" style="color:#7dd3fc;">PlayCanvas SuperSplat</a>.`;
+    }
+
+    function resetCamera() {
+      if (!viewer || !viewer.camera || !viewer.controls) return;
+      cruising = false;
+      document.getElementById('cruiseBtn').classList.remove('active');
+      viewer.camera.up.copy(upVec);
+      viewer.camera.position.set(...CAM.initial_pos);
+      viewer.controls.target.set(...CAM.initial_look_at);
+      viewer.controls.update();
+    }
+
+    document.getElementById('resetBtn').addEventListener('click', resetCamera);
+
+    document.getElementById('cruiseBtn').addEventListener('click', () => {
+      cruising = !cruising;
+      const btn = document.getElementById('cruiseBtn');
+      btn.classList.toggle('active', cruising);
+      btn.textContent = cruising ? 'Stop Auto-Cruise' : 'Fly-Through Auto-Cruise';
+    });
+
+    window.addEventListener('keydown', (e) => keysDown.add(e.code));
+    window.addEventListener('keyup', (e) => keysDown.delete(e.code));
+
+    let lastTs = performance.now();
+    function tick(now) {
+      const dt = Math.min((now - lastTs) / 1000.0, 0.1);
+      lastTs = now;
+
+      if (viewer && viewer.camera && viewer.controls) {
+        if (cruising && CAM.cruise_waypoints && CAM.cruise_waypoints.length > 1) {
+          cruiseT = (cruiseT + dt * 2.2) % (CAM.cruise_waypoints.length - 1);
+          const idx = Math.floor(cruiseT);
+          const frac = cruiseT - idx;
+          const a = CAM.cruise_waypoints[idx];
+          const b = CAM.cruise_waypoints[idx + 1];
+          viewer.camera.position.set(
+            a.pos[0] + (b.pos[0] - a.pos[0]) * frac,
+            a.pos[1] + (b.pos[1] - a.pos[1]) * frac,
+            a.pos[2] + (b.pos[2] - a.pos[2]) * frac
+          );
+          viewer.controls.target.set(
+            a.lookAt[0] + (b.lookAt[0] - a.lookAt[0]) * frac,
+            a.lookAt[1] + (b.lookAt[1] - a.lookAt[1]) * frac,
+            a.lookAt[2] + (b.lookAt[2] - a.lookAt[2]) * frac
+          );
+          viewer.controls.update();
+        } else if (keysDown.size > 0) {
+          const speed = 14.0 * dt;
+          const fwd = new THREE.Vector3();
+          viewer.camera.getWorldDirection(fwd);
+          const right = new THREE.Vector3().crossVectors(fwd, upVec).normalize();
+          const delta = new THREE.Vector3();
+          if (keysDown.has('KeyW') || keysDown.has('ArrowUp')) delta.addScaledVector(fwd, speed);
+          if (keysDown.has('KeyS') || keysDown.has('ArrowDown')) delta.addScaledVector(fwd, -speed);
+          if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) delta.addScaledVector(right, speed);
+          if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) delta.addScaledVector(right, -speed);
+          if (keysDown.has('KeyE') || keysDown.has('Space')) delta.addScaledVector(upVec, speed);
+          if (keysDown.has('KeyQ') || keysDown.has('ShiftLeft')) delta.addScaledVector(upVec, -speed);
+          if (delta.lengthSq() > 0) {
+            viewer.camera.position.add(delta);
+            viewer.controls.target.add(delta);
+            viewer.controls.update();
+          }
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
