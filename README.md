@@ -177,17 +177,28 @@ python pipeline_game.py --session sessions\Campus_Street --run-name KAU_Campus_S
   It detects FAST-LIO2 failures (Z jumps, impossible grades, inconsistent revisits) and crops them, so the road sits at Z≈0 and buildings are vertical (KAU: 22.88° tilt removed).
 - **Layout extraction** (`s4_game_layout.py`): 142 m × 12 m road; bridge found by a vertical-gap test (5.1 m clearance, kept passable);
   15 building blocks, 88 trees, 81 shrubs, 33 walls, poles and barriers → `scene_layout.json`.
+- **Measured appearance** (`s4_appearance.py`): real colours projected from the 116 QCar2 camera frames (white-balanced),
+  and style measured from the LiDAR: steel arch bridge (18.7 m apex), palm / cypress / broadleaf trees from crown shape,
+  bollards, open-deck car-park facades, and road markings only where LiDAR intensity shows paint.
 - **Blender builder** (`pipeline/blender_game_builder.py`): cambered road with markings, curbs and sidewalks, terrain to the horizon, textured buildings,
   glass-and-steel arch bridge with stair towers, instanced assets. Exports `_carla.fbx`, `_map.glb` and `.xodr`, then `_CARLA_Package.zip`.
 - **Automatic QA gates**: leveling convergence, road grade and bumps, widths, bridge clearance, building heights, render exposure, file sizes. The agent or a person only needs to look when a gate fails.
   Every error from building this is logged with its guard in [docs/LESSONS_LEARNED.md](docs/LESSONS_LEARNED.md).
 - **Web UI**: `python app.py` → *Output: Game-ready CARLA map*.
 
+![Sped-up QCar2 drive through the generated map](docs/images/game_drive_speedup.gif)
+
+*Sped-up QCar2 drive (≈5.6× real time) — full-quality MP4: [docs/images/game_drive_speedup.mp4](docs/images/game_drive_speedup.mp4)*
+
 | Road view | Bridge (passable) |
 | :---: | :---: |
 | ![Game map road view](docs/images/game_road_view.jpg) | ![Game map bridge](docs/images/game_bridge_view.jpg) |
 | **Overview** | **Asset library** |
 | ![Game map overview](docs/images/game_overview.jpg) | ![Assets](docs/images/game_assets.jpg) |
+
+**Automatic realism check** — real QCar2 photo (left) vs the map rendered from the same pose (right); gate `reference_colour_dE` = 17.5 (< 30):
+
+![Real vs render](docs/images/game_reference_compare.jpg)
 
 ## Repository Structure
 

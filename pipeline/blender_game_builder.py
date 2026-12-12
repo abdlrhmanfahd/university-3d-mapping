@@ -826,14 +826,14 @@ def main():
     bpy.ops.wm.save_as_mainfile(filepath=blend_out)
 
     if a.reference_views and os.path.exists(a.reference_views):
-        render_reference_views(scene, a.reference_views, out_dir)
+        render_reference_views(scene, a.reference_views, out_dir, rs=rs)
     if a.chase:
         render_chase(scene, cam, rs, c, n, s, zc, out_dir, a)
         bpy.ops.wm.save_as_mainfile(filepath=blend_out)
     print("GAME_BUILDER_OK")
 
 
-def render_reference_views(scene, ref_json, out_dir, scale=0.25, samples=16):
+def render_reference_views(scene, ref_json, out_dir, scale=0.25, samples=16, rs=None):
     """Render the map from the exact poses of real QCar2 camera frames (equidistant fisheye approximating the
     OpenCV fisheye lens) -> ref_render_<k>.png, compared with the photos in Stage 7."""
     refs = json.load(open(ref_json, encoding="utf-8"))
@@ -858,7 +858,12 @@ def render_reference_views(scene, ref_json, out_dir, scale=0.25, samples=16):
         R_wc = np.asarray(r["R_cw"]).T @ np.diag([1.0, -1.0, -1.0])  # OpenCV (x right, y down, z fwd) -> Blender
         M = np.eye(4)
         M[:3, :3] = R_wc
-        M[:3, 3] = r["C"]
+        # the QCar2 camera rides ~0.1 m above the road but the modelled road has a 2 % crown (up to ~0.12 m), so
+        # lift the camera clear of the surface or it renders from underneath (LESSONS #32)
+        pos = np.asarray(r["C"], float).copy()
+        if rs is not None:
+            pos[2] = max(pos[2], rs.z(pos[0], pos[1]) + 0.22)
+        M[:3, 3] = pos
         from mathutils import Matrix
         cam_o.matrix_world = Matrix(M.tolist())
         scene.render.resolution_x = int(r["width"] * scale)

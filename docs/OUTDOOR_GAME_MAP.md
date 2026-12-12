@@ -231,6 +231,7 @@ Stage 7 runs `qa_gates()` and writes `qa_gates.json`. The verdict goes at the to
 | `vegetation_items` | ≥ 1 | empty scene |
 | `render_*` | exists, std > 12, 15 < mean < 235 | blank, black or burnt-out renders |
 | `file_fbx`, `file_xodr` | exist, FBX ≥ 1 MB | failed export |
+| `reference_render_coverage` | ≥ 0.85 | reference camera under the road or missing geometry |
 | `reference_colour_dE` | < 30 | render doesn't match the real photos |
 | `drive_video` | > 0.2 MB (with `--chase`) | failed video |
 

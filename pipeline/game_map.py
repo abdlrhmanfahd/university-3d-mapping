@@ -85,7 +85,7 @@ def reference_compare(run_dir, grid=(4, 3)):
     if not os.path.exists(rj):
         return None
     refs = json.load(open(rj, encoding="utf-8"))
-    rows, dEs = [], []
+    rows, dEs, cover = [], [], []
     for k, r in enumerate(refs):
         rp = os.path.join(run_dir, f"ref_render_{k}.png")
         real = cv2.imread(r["image"], cv2.IMREAD_COLOR)
@@ -100,6 +100,12 @@ def reference_compare(run_dir, grid=(4, 3)):
         valid = ren.max(axis=2) > 4
         valid[: int(H * 0.40)] = False  # ignore sky / horizon band
         y0 = int(H * 0.40)
+        # fraction of the lower image the render actually covers inside the fisheye circle (black = camera under
+        # the surface or missing geometry; LESSONS #32)
+        yy, xx = np.mgrid[0:H, 0:W]
+        circle = ((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2 < 0.9
+        circle[:y0] = False
+        cover.append(float(valid[circle].mean()) if circle.any() else 0.0)
         for gy in range(grid[1]):
             for gx in range(grid[0]):
                 ys = slice(y0 + gy * (H - y0) // grid[1], y0 + (gy + 1) * (H - y0) // grid[1])
@@ -116,7 +122,7 @@ def reference_compare(run_dir, grid=(4, 3)):
     if not rows:
         return None
     cv2.imwrite(os.path.join(run_dir, "qa_reference_compare.png"), np.vstack(rows))
-    return round(float(np.mean(dEs)), 1) if dEs else None
+    return (round(float(np.mean(dEs)), 1) if dEs else None), (round(float(min(cover)), 3) if cover else 0.0)
 
 
 def qa_gates(run_dir, run_name, want_video=False):
@@ -170,9 +176,12 @@ def qa_gates(run_dir, run_name, want_video=False):
         fp = os.path.join(run_dir, f)
         sz = os.path.getsize(fp) / 1e6 if os.path.exists(fp) else 0
         gate(f"file_{f.split('.')[-1]}", f"{sz:.2f} MB", f">= {mb} MB", sz >= mb)
-    dE = reference_compare(run_dir)
-    if dE is not None:
-        gate("reference_colour_dE", dE, "< 30 (real photo vs render, same pose)", dE < 30)
+    rc = reference_compare(run_dir)
+    if rc is not None:
+        dE, cov = rc
+        gate("reference_render_coverage", cov, ">= 0.85 of the image below the horizon", cov >= 0.85)
+        if dE is not None:
+            gate("reference_colour_dE", dE, "< 30 (real photo vs render, same pose)", dE < 30)
     if want_video:
         fp = os.path.join(run_dir, "qa_drive_speedup.mp4")
         sz = os.path.getsize(fp) / 1e6 if os.path.exists(fp) else 0
