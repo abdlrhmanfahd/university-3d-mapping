@@ -35,10 +35,10 @@ denoise:
   sor_std: 2.0
 
 nurec_export:
-  keyframe_min_dist_m: 0.45
+  keyframe_min_dist_m: 0.30
   keyframe_min_yaw_deg: 6.0
-  max_frames: 600
-  points3d_max_count: 250000
+  max_frames: 1000
+  points3d_max_count: 600000
   dynamic_mask_classes: ["car", "bus", "truck", "person", "bicycle", "motorcycle"]
   qa_reproj_min_d: 0.40
   qa_reproj_max_d: 35.0

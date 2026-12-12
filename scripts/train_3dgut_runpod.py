@@ -75,7 +75,7 @@ fi
 # 3. Setup nv-tlabs/3dgrut (v2.0.0 uses uv + install_env_uv.sh)
 if [ ! -d "/workspace/3dgrut/.venv" ]; then
   apt-get update -qq && apt-get install -y -qq --no-install-recommends \\
-    build-essential wget git curl libgl1-mesa-dev libglib2.0-0 ninja-build >/dev/null
+    build-essential wget git curl libgl1-mesa-dev libglib2.0-0 ninja-build ffmpeg >/dev/null
   if ! command -v uv >/dev/null 2>&1; then
     curl -LsSf https://astral.sh/uv/install.sh | sh
   fi
@@ -133,11 +133,11 @@ CKPT_FOR_PREVIEW=$(find "$WORKDIR/outputs/{run_name}" -name "ckpt_last.pt" | hea
 if [ -n "$CKPT_FOR_PREVIEW" ]; then
   python render.py --checkpoint "$CKPT_FOR_PREVIEW" --out-dir "$WORKDIR/render_preview" || true
 fi
-python - "$WORKDIR/render_preview" "$WORKDIR/outputs/{run_name}" "$WORKDIR/{run_name}_preview.mp4" <<'PYEOF'
+python - "$WORKDIR/render_preview" "$WORKDIR/outputs/{run_name}" "$WORKDIR/{run_name}_preview.mp4" "$WORKDIR/{run_name}_native_snapshot.png" <<'PYEOF'
 import glob, os, shutil, subprocess, sys
 import cv2, numpy as np
 
-prev_root, out_root, out_mp4 = sys.argv[1], sys.argv[2], sys.argv[3]
+prev_root, out_root, out_mp4, out_snap = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 render_dirs = sorted(glob.glob(os.path.join(prev_root, "**", "renders"), recursive=True))
 if not render_dirs:
     render_dirs = sorted(glob.glob(os.path.join(out_root, "**", "renders"), recursive=True))
@@ -151,10 +151,18 @@ frames = sorted(glob.glob(os.path.join(rdir, "*.png")) + glob.glob(os.path.join(
 if not frames:
     sys.exit(0)
 
+def _banner(im, txt, col):
+    ov = im.copy()
+    cv2.rectangle(ov, (0, 0), (im.shape[1], 32), (10, 14, 22), -1)
+    cv2.addWeighted(ov, 0.72, im, 0.28, 0, im)
+    cv2.putText(im, txt, (12, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.58, col, 1, cv2.LINE_AA)
+
 tmp_mp4 = out_mp4 + ".raw.mp4"
 W, H = (1280, 480) if has_gt else (820, 616)
-vw = cv2.VideoWriter(tmp_mp4, cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (W, H))
-for fp in frames:
+vw = cv2.VideoWriter(tmp_mp4, cv2.VideoWriter_fourcc(*"mp4v"), 8.0, (W, H))
+snap_idx = {{len(frames) // 4, min(len(frames) - 1, (3 * len(frames)) // 4)}}
+snaps = []
+for i, fp in enumerate(frames):
     ren = cv2.imread(fp)
     if ren is None:
         continue
@@ -164,24 +172,27 @@ for fp in frames:
         if gt is not None:
             left = cv2.resize(gt, (640, 480))
             right = cv2.resize(ren, (640, 480))
-            cv2.putText(left, "Real QCar2 Camera", (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0,0,0), 3, cv2.LINE_AA)
-            cv2.putText(left, "Real QCar2 Camera", (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (255,255,255), 2, cv2.LINE_AA)
-            cv2.putText(right, "3DGUT Map Render", (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0,0,0), 3, cv2.LINE_AA)
-            cv2.putText(right, "3DGUT Map Render", (14, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (80,255,255), 2, cv2.LINE_AA)
+            _banner(left, "Real QCar2 Camera", (245, 245, 245))
+            _banner(right, "3DGUT Native Render", (120, 240, 255))
             canvas = np.hstack([left, right])
         else:
             canvas = cv2.resize(ren, (W, H))
     else:
         canvas = cv2.resize(ren, (W, H))
     vw.write(canvas)
+    if i in snap_idx:
+        snaps.append(canvas)
 vw.release()
 
+if snaps:
+    cv2.imwrite(out_snap, np.vstack(snaps))
+
 if shutil.which("ffmpeg"):
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", tmp_mp4, "-c:v", "libx264", "-pix_fmt", "yuv420p", out_mp4], check=True)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", tmp_mp4, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", out_mp4], check=True)
     os.remove(tmp_mp4)
 else:
     os.replace(tmp_mp4, out_mp4)
-print(f"NUREC_PREVIEW_READY: {out_mp4}")
+print("NUREC_PREVIEW_READY:", out_mp4, len(frames), "frames")
 PYEOF
 """
     with open(out_sh, "w", encoding="utf-8", newline="\n") as f:
@@ -229,13 +240,24 @@ def _run_ssh_training_flow(ssh_host, ssh_port, ssh_key, tar_path, train_sh, xodr
     )
     usdz_local = os.path.join(out_dir, f"{run_name}.usdz")
     print(f"Downloaded final CARLA NuRec asset -> {usdz_local}")
-    subprocess.run(
-        scp_base + [f"root@{ssh_host}:/workspace/nurec_{run_name}/{run_name}_preview.mp4", out_dir],
+    prev_local = os.path.join(out_dir, f"{run_name}_preview.mp4")
+    prev_tmp = prev_local + ".dl.tmp"
+    dl_prev = subprocess.run(
+        scp_base + [f"root@{ssh_host}:/workspace/nurec_{run_name}/{run_name}_preview.mp4", prev_tmp],
         check=False,
     )
-    prev_local = os.path.join(out_dir, f"{run_name}_preview.mp4")
-    if os.path.exists(prev_local):
-        print(f"Downloaded preview video -> {prev_local}")
+    if dl_prev.returncode == 0 and os.path.exists(prev_tmp):
+        try:
+            os.replace(prev_tmp, prev_local)
+            print(f"Downloaded preview video -> {prev_local}")
+        except OSError as exc:
+            print(f"WARNING: Preview downloaded to {prev_tmp} (close open media player locking {prev_local}): {exc}")
+
+    snap_local = os.path.join(out_dir, f"{run_name}_native_snapshot.png")
+    subprocess.run(
+        scp_base + [f"root@{ssh_host}:/workspace/nurec_{run_name}/{run_name}_native_snapshot.png", snap_local],
+        check=False,
+    )
     return usdz_local
 
 
