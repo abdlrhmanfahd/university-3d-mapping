@@ -115,7 +115,7 @@ def make_road_xml(rid, name, p0, p1, z0, z1, pred_id, succ_id, lane_w, n_right, 
   </road>""", length
 
 
-def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg):
+def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg, layout_json=None):
     """Generate validated OpenDRIVE 1.4 (.xodr) with UE4 Y-flip matching CARLA FBX coordinates."""
     ocfg = cfg.get("opendrive", {})
     lane_w = float(ocfg.get("lane_width", 3.5))
@@ -124,7 +124,18 @@ def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg):
     min_seg = float(ocfg.get("min_segment_length", 4.0))
     max_err = float(ocfg.get("simplify_max_error", 0.45))
 
-    if trajectory_leveled_csv and os.path.exists(trajectory_leveled_csv):
+    layout_cl = None
+    if layout_json and os.path.exists(layout_json):
+        # Game mode: the modelled road centre-line (smoothed, U-turn-free, with measured heights) and its
+        # measured width drive the lanes, so CARLA's waypoints sit exactly on the modelled asphalt.
+        import json as _json
+        with open(layout_json, "r", encoding="utf-8") as f:
+            lay = _json.load(f)
+        layout_cl = np.asarray(lay["road"]["centerline"], dtype=np.float64)
+        lanes = max(1, n_right) + max(1, n_left)
+        lane_w = round(float(lay["road"]["mean_width_m"]) / lanes, 2)
+        raw_xy = layout_cl[:, :2]
+    elif trajectory_leveled_csv and os.path.exists(trajectory_leveled_csv):
         tr = load_trajectory_csv(trajectory_leveled_csv)
         raw_xy = tr["xyz"][:, :2]
     else:
@@ -148,11 +159,15 @@ def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg):
     nodes = np.array(nodes, dtype=np.float64)
 
     # Look up real terrain elevation in original (+Y) world frame
-    dtm_data = np.load(seg_outputs["ground_dtm"])
-    dtm = dtm_data["dtm"]
-    xmin_d, ymin_d, cell_d = float(dtm_data["xmin"]), float(dtm_data["ymin"]), float(dtm_data["cell"])
     orig_nodes = np.column_stack([nodes[:, 0], -nodes[:, 1]]).astype(np.float32)
-    node_zs = lookup_dtm(orig_nodes, dtm, xmin_d, ymin_d, cell_d)
+    if layout_cl is not None:
+        dd = np.linalg.norm(layout_cl[None, :, :2] - orig_nodes[:, None, :], axis=2)
+        node_zs = layout_cl[np.argmin(dd, axis=1), 2]
+    else:
+        dtm_data = np.load(seg_outputs["ground_dtm"])
+        dtm = dtm_data["dtm"]
+        xmin_d, ymin_d, cell_d = float(dtm_data["xmin"]), float(dtm_data["ymin"]), float(dtm_data["cell"])
+        node_zs = lookup_dtm(orig_nodes, dtm, xmin_d, ymin_d, cell_d)
 
     roads_xml = []
     total_len = 0.0
@@ -191,4 +206,4 @@ def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg):
     root = ET.parse(xodr_path).getroot()
     n_roads = len(root.findall("road"))
     print(f"[Stage 5] Generated & validated {xodr_path}: {n_roads} linked roads, total length {total_len:.1f} m")
-    return xodr_path, {"roads": n_roads, "total_length_m": round(total_len, 2)}
+    return xodr_path, {"roads": n_roads, "total_length_m": round(total_len, 2), "lane_width_m": lane_w}

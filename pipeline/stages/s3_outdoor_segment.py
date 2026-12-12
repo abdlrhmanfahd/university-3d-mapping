@@ -39,9 +39,14 @@ def build_ground_dtm(xyz, cell=1.0, percentile=5.0, smooth_sigma=1.4):
         raise RuntimeError("No valid points to build ground DTM.")
 
     # Reject non-ground cells (building roofs/walls, vehicles, dense shrubs) whose min exceeds local 11m terrain minimum
-    large_val = np.where(valid, dtm, 1e6)
+    # Robust two-sided test against a local *median* ground (not the minimum): a pure local-minimum rule is
+    # dragged down by below-ground multipath / glass-reflection returns (seen as -10 m "pits" near the bridge).
+    filled0 = np.where(valid, dtm, np.nan)
+    med_ref = ndimage.generic_filter(np.where(valid, dtm, np.nan), np.nanmedian, size=15, mode="nearest")
+    med_ref = np.where(np.isnan(med_ref), np.nanmedian(filled0), med_ref)
+    large_val = np.where(valid & (dtm > med_ref - 0.8), dtm, 1e6)
     local_min = ndimage.minimum_filter(large_val, size=11, mode="nearest")
-    ground_valid = valid & ((dtm - local_min) <= 0.55)
+    ground_valid = valid & ((dtm - local_min) <= 0.55) & (dtm > med_ref - 0.8)
     if np.sum(ground_valid) < 10:
         ground_valid = valid
 

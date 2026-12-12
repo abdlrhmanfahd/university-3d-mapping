@@ -1,5 +1,7 @@
 # Automated Pipeline Configuration — King Abdulaziz University (KAU) Outdoor Campus
 mode: outdoor
+# "game": clean game-ready map (road model + 3D assets, pipeline/game_map.py) | "blocks": legacy grid extrusion
+outdoor_builder: game
 
 paths:
   cloudcompare_exe: "C:\\Program Files\\CloudCompare\\CloudCompare.exe"
@@ -13,11 +15,21 @@ slam:
 
 leveling:
   enabled: true
-  method: "ransac_svd"
-  ransac_iters: 350
-  ransac_thresh: 0.25
+  method: "trajectory_corridor"   # driven path + LiDAR road returns under it (see s1_ingest_level.py)
+  corridor_xy_m: 3.0              # corridor half-width around the path used to fit the road plane
+  corridor_z_m: 1.5               # band below the sensor searched for road returns
+  refine_iters: 3
+  noop_tilt_deg: 0.25             # residual tilt below this -> identity (idempotent re-runs)
   center_xy: true
   trim_outlier_quantile: 0.001
+
+# FAST-LIO2 integrity guard: drop map scans recorded after a vertical SLAM failure (needs scan-ordered PCD)
+slam_guard:
+  enabled: true
+  jump_m: 1.5          # vertical jump within 1.5 s that a ground robot cannot make
+  max_grade: 0.12      # sustained grade over grade_window_m
+  grade_window_m: 25.0
+  margin_poses: 20
 
 denoise:
   use_cloudcompare: true
@@ -47,6 +59,19 @@ outdoor_mesh:
   building_max_height: 45.0
   generate_vegetation_proxies: true
 
+game_layout:
+  road_station_m: 2.0
+  sidewalk_width_m: 3.0
+  terrain_extent_m: 40.0
+  object_cell_m: 0.3
+  object_min_hag_m: 0.35
+  overhead_gap_lo_m: 2.2      # a bridge cell has returns above gap_hi and NOTHING between gap_lo..gap_hi
+  overhead_gap_hi_m: 4.0
+  bridge_deck_reach_m: 8.0
+  building_block_m: 16.0
+  crown_min_points: 25
+  tree_min_spacing_m: 3.0
+
 opendrive:
   rev_major: 1
   rev_minor: 4
@@ -58,7 +83,7 @@ opendrive:
   centerline_step: 2.0
 
 blender:
-  cycles_samples: 24
+  cycles_samples: 48
   render_qa: true
   qa_width: 1280
   qa_height: 720

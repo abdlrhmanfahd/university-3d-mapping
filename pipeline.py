@@ -31,6 +31,8 @@ def main():
     ap.add_argument("--force", action="store_true", help="Re-run completed stages even if manifest exists")
     ap.add_argument("--skip-blender", action="store_true", help="Skip headless Blender FBX/QA rendering")
     ap.add_argument("--dry-run-slam", action="store_true", help="Generate Docker FAST-LIO2 command without executing")
+    ap.add_argument("--builder", choices=["game", "blocks"], default="", help="Outdoor builder (default: config outdoor_builder)")
+    ap.add_argument("--chase", action="store_true", help="Game builder: also render the QCar2 chase-cam MP4")
     args = ap.parse_args()
 
     repo_dir = os.path.dirname(os.path.abspath(__file__))
@@ -58,6 +60,18 @@ def main():
     # Outdoor Pipeline (Stages 0..7)
     cloud_path = os.path.abspath(args.input)
     traj_path = os.path.abspath(args.trajectory) if args.trajectory else ""
+
+    builder = args.builder or cfg.get("outdoor_builder", "game")
+    if builder == "game":
+        # Game-ready map: trajectory-anchored leveling + semantic layout + real 3D assets (pipeline/game_map.py)
+        if args.from_stage <= 0 and not (cloud_path.lower().endswith((".pcd", ".ply", ".las")) and traj_path):
+            cloud_path, traj_path = run_stage_0(cloud_path, traj_path, run_dir, cfg, repo_dir, dry_run=args.dry_run_slam)
+        from pipeline.game_map import run_game_pipeline
+
+        run_game_pipeline(cloud_path, traj_path, run_dir, args.run_name, cfg, repo_dir,
+                          from_stage=max(1, args.from_stage), to_stage=args.to_stage, force=args.force,
+                          render_qa=not args.skip_blender, chase=args.chase)
+        return
 
     def should_run(snum, skey):
         if not (args.from_stage <= snum <= args.to_stage):
