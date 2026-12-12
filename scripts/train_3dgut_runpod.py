@@ -4,7 +4,19 @@
 import argparse
 import os
 import subprocess
+import sys
 import tarfile
+
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_DIR not in sys.path:
+    sys.path.insert(0, REPO_DIR)
+
+from pipeline.runpod_v2 import (  # noqa: E402
+    DEFAULT_GPU_PREFERENCES,
+    DEFAULT_POD_IMAGE,
+    RunPodV2Client,
+    managed_training_pod,
+)
 
 
 def generate_remote_train_script(out_sh, run_name, n_iters=30000, downsample=1, auto_mask=True):
@@ -107,12 +119,41 @@ python3 "$CARLA_ROOT/PythonAPI/examples/nvidia/nurec/example_nurec_replay_save_i
     return out_sh
 
 
+def _run_ssh_training_flow(ssh_host, ssh_port, ssh_key, tar_path, train_sh, xodr_path, run_name, out_dir):
+    """Upload dataset & scripts via SCP, train 3DGUT remotely via SSH, and download .usdz."""
+    expanded_key = os.path.expandvars(os.path.expanduser(ssh_key))
+    ssh_base = [
+        "ssh", "-i", expanded_key,
+        "-o", "StrictHostKeyChecking=no",
+        "-p", str(ssh_port),
+        f"root@{ssh_host}",
+    ]
+    scp_base = [
+        "scp", "-i", expanded_key,
+        "-o", "StrictHostKeyChecking=no",
+        "-P", str(ssh_port),
+    ]
+
+    subprocess.run(scp_base + [tar_path, train_sh, xodr_path, f"root@{ssh_host}:/workspace/"], check=True)
+    subprocess.run(
+        ssh_base + ["chmod +x /workspace/train_3dgut_remote.sh && /workspace/train_3dgut_remote.sh"],
+        check=True,
+    )
+    subprocess.run(
+        scp_base + [f"root@{ssh_host}:/workspace/nurec_{run_name}/{run_name}.usdz", out_dir],
+        check=True,
+    )
+    usdz_local = os.path.join(out_dir, f"{run_name}.usdz")
+    print(f"Downloaded final CARLA NuRec asset -> {usdz_local}")
+    return usdz_local
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Package 3dgut_dataset and run 3DGUT training on Runpod GPU")
-    ap.add_argument("--dataset-dir", required=True)
-    ap.add_argument("--xodr", required=True)
-    ap.add_argument("--run-name", required=True)
-    ap.add_argument("--out-dir", required=True)
+    ap = argparse.ArgumentParser(description="Package 3dgut_dataset and run 3DGUT training on RunPod GPU")
+    ap.add_argument("--dataset-dir", default="")
+    ap.add_argument("--xodr", default="")
+    ap.add_argument("--run-name", default="")
+    ap.add_argument("--out-dir", default="")
     ap.add_argument("--ssh-host", default="")
     ap.add_argument("--ssh-port", type=int, default=22)
     ap.add_argument("--ssh-key", default=os.path.expandvars(r"%USERPROFILE%\.ssh\id_ed25519"))
@@ -120,7 +161,22 @@ def main():
     ap.add_argument("--downsample", type=int, default=1)
     ap.add_argument("--no-auto-mask", action="store_true")
     ap.add_argument("--generate-script-only", action="store_true")
+    ap.add_argument("--auto-runpod", action="store_true", help="Provision RunPod Pod via REST v2, train, download .usdz, and auto-terminate")
+    ap.add_argument("--runpod-api-key", default=os.environ.get("RUNPOD_API_KEY", ""))
+    ap.add_argument("--gpu-types", default=",".join(DEFAULT_GPU_PREFERENCES))
+    ap.add_argument("--pod-image", default=DEFAULT_POD_IMAGE)
+    ap.add_argument("--disk-gb", type=int, default=60)
+    ap.add_argument("--terminate-pod", default="", help="Emergency cleanup: terminate a specific RunPod Pod ID and exit")
     args = ap.parse_args()
+
+    if args.terminate_pod:
+        client = RunPodV2Client(args.runpod_api_key)
+        client.terminate_pod(args.terminate_pod)
+        print(f"Terminated RunPod Pod: {args.terminate_pod}")
+        return
+
+    if not args.dataset_dir or not args.xodr or not args.run_name or not args.out_dir:
+        ap.error("--dataset-dir, --xodr, --run-name, and --out-dir are required unless --terminate-pod is set.")
 
     os.makedirs(args.out_dir, exist_ok=True)
     train_sh = generate_remote_train_script(
@@ -143,16 +199,29 @@ def main():
     print(f"Generated CARLA NuRec launcher: {carla_sh}")
     print(f"Packaged 3DGUT training archive: {tar_path} ({os.path.getsize(tar_path)/(1024*1024):.2f} MB)")
 
-    if args.generate_script_only or not args.ssh_host:
+    if args.generate_script_only:
         return
 
-    ssh_base = ["ssh", "-i", args.ssh_key, "-o", "StrictHostKeyChecking=no", "-p", str(args.ssh_port), f"root@{args.ssh_host}"]
-    scp_base = ["scp", "-i", args.ssh_key, "-o", "StrictHostKeyChecking=no", "-P", str(args.ssh_port)]
+    if args.auto_runpod:
+        expanded_key = os.path.expandvars(os.path.expanduser(args.ssh_key))
+        if not os.path.isfile(expanded_key):
+            raise FileNotFoundError(f"SSH private key not found: {expanded_key}")
+        client = RunPodV2Client(args.runpod_api_key)
+        gpu_prefs = [g.strip() for g in args.gpu_types.split(",") if g.strip()]
+        with managed_training_pod(
+            client=client,
+            run_dir=args.out_dir,
+            run_name=args.run_name,
+            ssh_key_path=expanded_key,
+            preferred_gpus=gpu_prefs,
+            image=args.pod_image,
+            disk_gb=args.disk_gb,
+        ) as (_pod_id, ip, port):
+            _run_ssh_training_flow(ip, port, expanded_key, tar_path, train_sh, args.xodr, args.run_name, args.out_dir)
+        return
 
-    subprocess.run(scp_base + [tar_path, train_sh, args.xodr, f"root@{args.ssh_host}:/workspace/"], check=True)
-    subprocess.run(ssh_base + ["chmod +x /workspace/train_3dgut_remote.sh && /workspace/train_3dgut_remote.sh"], check=True)
-    subprocess.run(scp_base + [f"root@{args.ssh_host}:/workspace/nurec_{args.run_name}/{args.run_name}.usdz", args.out_dir], check=True)
-    print(f"Downloaded final CARLA NuRec asset -> {os.path.join(args.out_dir, args.run_name + '.usdz')}")
+    if args.ssh_host:
+        _run_ssh_training_flow(args.ssh_host, args.ssh_port, args.ssh_key, tar_path, train_sh, args.xodr, args.run_name, args.out_dir)
 
 
 if __name__ == "__main__":

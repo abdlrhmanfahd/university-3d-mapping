@@ -11,6 +11,7 @@ import uuid
 import webbrowser
 from flask import Flask, jsonify, render_template, request, send_from_directory
 
+from pipeline.runpod_v2 import DEFAULT_GPU_PREFERENCES, RunPodV2Client
 from pipeline.stages.s_bag_extract import check_wsl_container, discover_session_dir
 
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -37,8 +38,25 @@ def index():
 def api_status():
     return jsonify({
         "wsl_fastlio_ready": check_wsl_container("Ubuntu", "fastlio_humble"),
+        "has_runpod_env_key": bool(os.environ.get("RUNPOD_API_KEY")),
         "default_out_root": DEFAULT_RUNS_DIR,
     })
+
+
+@app.route("/api/runpod/check-stock", methods=["POST"])
+def api_runpod_check_stock():
+    data = request.get_json(silent=True) or {}
+    api_key = (data.get("api_key") or os.environ.get("RUNPOD_API_KEY") or "").strip()
+    if not api_key:
+        return jsonify({"error": "Enter a RunPod API key or set RUNPOD_API_KEY env var."}), 400
+    raw_gpus = (data.get("gpu_types") or "").strip()
+    prefs = [g.strip() for g in raw_gpus.split(",") if g.strip()] if raw_gpus else DEFAULT_GPU_PREFERENCES
+    try:
+        client = RunPodV2Client(api_key)
+        gpu = client.find_available_gpu(preferred_gpus=prefs)
+        return jsonify(gpu)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 @app.route("/api/browse", methods=["POST"])
@@ -98,14 +116,28 @@ def api_run():
     if data.get("auto_mask") is False:
         cmd.append("--no-auto-mask")
 
+    auto_runpod = bool(data.get("auto_runpod"))
+    runpod_api_key = (data.get("runpod_api_key") or "").strip()
+    gpu_types = (data.get("gpu_types") or "").strip()
     ssh_host = (data.get("ssh_host") or "").strip()
-    if ssh_host:
+    ssh_key = (data.get("ssh_key") or "").strip()
+
+    if auto_runpod:
+        cmd.append("--auto-runpod")
+        if gpu_types:
+            cmd.extend(["--gpu-types", gpu_types])
+        if ssh_key:
+            cmd.extend(["--ssh-key", ssh_key])
+    elif ssh_host:
         cmd.extend(["--ssh-host", ssh_host])
         if data.get("ssh_port"):
             cmd.extend(["--ssh-port", str(int(data["ssh_port"]))])
-        ssh_key = (data.get("ssh_key") or "").strip()
         if ssh_key:
             cmd.extend(["--ssh-key", ssh_key])
+
+    child_env = os.environ.copy()
+    if runpod_api_key:
+        child_env["RUNPOD_API_KEY"] = runpod_api_key
 
     job_id = uuid.uuid4().hex[:10]
     run_dir = os.path.join(out_root, run_name)
@@ -127,6 +159,7 @@ def api_run():
             proc = subprocess.Popen(
                 cmd,
                 cwd=REPO_DIR,
+                env=child_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,

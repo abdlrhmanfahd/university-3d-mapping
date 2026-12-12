@@ -63,6 +63,11 @@ def main():
     ap.add_argument("--ssh-host", default="", help="Optional Runpod SSH host to auto-upload, train 3DGUT, and download .usdz")
     ap.add_argument("--ssh-port", type=int, default=22)
     ap.add_argument("--ssh-key", default=os.path.expandvars(r"%USERPROFILE%\.ssh\id_ed25519"))
+    ap.add_argument("--auto-runpod", action="store_true", help="Auto-create RunPod GPU Pod, train 3DGUT, download .usdz, and auto-terminate")
+    ap.add_argument("--runpod-api-key", default="", help="RunPod API key (defaults to RUNPOD_API_KEY env var)")
+    ap.add_argument("--gpu-types", default="", help="Comma-separated preferred RunPod GPU IDs")
+    ap.add_argument("--pod-image", default="", help="RunPod Docker image for 3DGUT training")
+    ap.add_argument("--disk-gb", type=int, default=0, help="RunPod Pod disk size in GB")
     args = ap.parse_args()
 
     repo_dir = os.path.dirname(os.path.abspath(__file__))
@@ -145,23 +150,40 @@ def main():
 
     qa_p = write_nurec_qa(run_dir, args.run_name, xform_meta, clean_pts, colmap_info, xodr_stats, train_sh, carla_sh)
 
-    if args.ssh_host:
-        print(f"\n[Stage 5] Packaging and launching Runpod 3DGUT training on {args.ssh_host}...")
+    if args.auto_runpod or args.ssh_host:
+        mode_desc = "Auto-RunPod (REST v2)" if args.auto_runpod else f"SSH ({args.ssh_host})"
+        print(f"\n[Stage 5] Packaging and launching 3DGUT training via {mode_desc}...")
         cmd = [
             sys.executable, os.path.join(repo_dir, "scripts", "train_3dgut_runpod.py"),
             "--dataset-dir", colmap_info["dataset_dir"],
             "--xodr", xodr_path,
             "--run-name", args.run_name,
             "--out-dir", run_dir,
-            "--ssh-host", args.ssh_host,
-            "--ssh-port", str(args.ssh_port),
             "--ssh-key", args.ssh_key,
             "--n-iters", str(int(tcfg.get("n_iterations", 30000))),
             "--downsample", str(int(tcfg.get("downsample_factor", 1))),
         ]
+        if args.auto_runpod:
+            gpu_list = args.gpu_types or ",".join(tcfg.get("runpod_gpu_types", []))
+            pod_image = args.pod_image or tcfg.get("runpod_image", "")
+            disk_gb = args.disk_gb or int(tcfg.get("runpod_disk_gb", 60))
+            cmd.append("--auto-runpod")
+            if gpu_list:
+                cmd.extend(["--gpu-types", gpu_list])
+            if pod_image:
+                cmd.extend(["--pod-image", pod_image])
+            if disk_gb:
+                cmd.extend(["--disk-gb", str(disk_gb)])
+        else:
+            cmd.extend(["--ssh-host", args.ssh_host, "--ssh-port", str(args.ssh_port)])
+
         if not auto_mask:
             cmd.append("--no-auto-mask")
-        subprocess.run(cmd, check=True)
+
+        child_env = os.environ.copy()
+        if args.runpod_api_key:
+            child_env["RUNPOD_API_KEY"] = args.runpod_api_key
+        subprocess.run(cmd, env=child_env, check=True)
 
     print(f"\n=== NUREC DATASET READY! Outputs in: {run_dir} ===")
     print(f"  1. Reprojection QA : {colmap_info['qa_reprojection']}")

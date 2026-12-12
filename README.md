@@ -145,10 +145,14 @@ python pipeline.py --config config/kau_outdoor.yaml --input path\to\ros2_bag_dir
 For photo-accurate **CARLA 0.10+ / 0.9.16 NVIDIA NuRec** simulation from real KAU street drives (`Livox Mid-360S` + `IMU` + `OPENCV_FISHEYE 1640×1232`):
 
 - **Local Web UI:** Double-click `launch_ui.bat` or run `python app.py` (opens `http://127.0.0.1:5055`) to browse any capture folder, auto-inspect `bag/` + `calib/`, run WSL `fastlio_humble` SLAM + frame extraction, view live logs, and preview `qa_reprojection_check.png`.
-- **Single-Command Session CLI:**
+- **Single-Command Session CLI (with optional Auto-RunPod GPU provisioning & cleanup):**
 ```powershell
-# Auto-discover bag/ and calib/ inside a capture session folder (uses WSL fastlio_humble)
+# Local export only (ROS 2 bag via WSL fastlio_humble -> 3dgut_dataset/ + .xodr)
 python pipeline_nurec.py --session "D:\Captures\campus_street1_20261205_065455" --run-name KAU_Street_01
+
+# Full end-to-end with Auto-RunPod (creates GPU Pod -> trains 3DGUT -> downloads .usdz -> deletes Pod)
+$env:RUNPOD_API_KEY = "rpa_..."
+python pipeline_nurec.py --session "D:\Captures\campus_street1_20261205_065455" --run-name KAU_Street_01 --auto-runpod
 ```
 
 Or pass pre-decoded assets (`--cloud`, `--mat-pre`, `--images-dir`) or `--bag` directly. Outputs inside `runs/KAU_Street_01/`:

@@ -78,7 +78,7 @@
       align-items: center;
     }
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
-    input[type="text"], input[type="number"] {
+    input[type="text"], input[type="number"], input[type="password"] {
       width: 100%;
       padding: 9px 12px;
       border-radius: 8px;
@@ -190,12 +190,32 @@
         <label><input id="dryRunSlam" type="checkbox" /> Dry-Run SLAM (save Docker/WSL command without running)</label>
       </div>
 
-      <details>
-        <summary>Optional: Auto-Train 3DGUT on Runpod GPU via SSH</summary>
+      <details open>
+        <summary>RunPod GPU Cloud Training (`.usdz`)</summary>
+        <div class="checks" style="margin-top: 10px;">
+          <label><input id="autoRunpod" type="checkbox" /> Auto-Provision RunPod GPU (Create → Train → Download `.usdz` → Auto-Terminate)</label>
+        </div>
         <div class="grid2">
           <div>
-            <label for="sshHost">Runpod SSH Host / IP</label>
-            <input id="sshHost" type="text" placeholder="194.xx.xx.xx (leave empty for local export)" />
+            <label for="runpodApiKey">RunPod API Key <span id="envKeyHint" style="color:var(--ok);font-weight:500;"></span></label>
+            <input id="runpodApiKey" type="password" placeholder="rpa_... (or set RUNPOD_API_KEY env var)" />
+          </div>
+          <div>
+            <label for="gpuTypes">GPU Priority List</label>
+            <input id="gpuTypes" type="text" value="NVIDIA GeForce RTX 4090,NVIDIA RTX A6000,NVIDIA L40S,NVIDIA RTX 3090" />
+          </div>
+        </div>
+        <div class="row" style="margin-top: 10px;">
+          <button id="checkStockBtn" type="button">Test API &amp; Check Stock</button>
+          <span id="stockResult" class="empty"></span>
+        </div>
+
+        <hr style="border:0;border-top:1px solid var(--border);margin:14px 0 10px;" />
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:600;">Or connect to an existing RunPod SSH host:</div>
+        <div class="grid2" style="margin-top: 6px;">
+          <div>
+            <label for="sshHost">Manual SSH Host / IP</label>
+            <input id="sshHost" type="text" placeholder="194.xx.xx.xx (leave empty if using Auto-Provision)" />
           </div>
           <div>
             <label for="sshPort">SSH Port</label>
@@ -256,7 +276,33 @@
       if (!document.getElementById('outRoot').value) {
         document.getElementById('outRoot').value = data.default_out_root;
       }
+      if (data.has_runpod_env_key) {
+        document.getElementById('envKeyHint').textContent = '(RUNPOD_API_KEY env detected)';
+      }
     }
+
+    document.getElementById('checkStockBtn').addEventListener('click', async () => {
+      const out = document.getElementById('stockResult');
+      out.className = 'pill';
+      out.textContent = 'Checking RunPod catalog...';
+      const res = await fetch('/api/runpod/check-stock', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          api_key: document.getElementById('runpodApiKey').value.trim(),
+          gpu_types: document.getElementById('gpuTypes').value.trim()
+        })
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        out.className = 'pill err';
+        out.textContent = d.error || 'Stock check failed';
+        return;
+      }
+      const price = d.hourlyCost != null ? ` ($${d.hourlyCost}/hr)` : '';
+      out.className = 'pill ok';
+      out.textContent = `${d.id} — ${d.availability}${price}`;
+    });
 
     async function inspectSession(pathOverride) {
       const p = pathOverride || document.getElementById('sessionPath').value.trim();
@@ -307,6 +353,9 @@
         out_root: document.getElementById('outRoot').value.trim(),
         auto_mask: document.getElementById('autoMask').checked,
         dry_run_slam: document.getElementById('dryRunSlam').checked,
+        auto_runpod: document.getElementById('autoRunpod').checked,
+        runpod_api_key: document.getElementById('runpodApiKey').value.trim(),
+        gpu_types: document.getElementById('gpuTypes').value.trim(),
         ssh_host: document.getElementById('sshHost').value.trim(),
         ssh_port: document.getElementById('sshPort').value || 22,
         ssh_key: document.getElementById('sshKey').value.trim()
