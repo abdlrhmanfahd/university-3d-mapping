@@ -1,0 +1,119 @@
+{
+  "leveled": true,
+  "leveling": {
+    "method": "trajectory_corridor",
+    "gravity_tilt_deg": 29.219344637866694,
+    "trajectory_planarity_ratio": 0.02315567603240434,
+    "coarse_source": "fastlio_gravity",
+    "iter0": {
+      "corridor_points": 400000,
+      "ground_inliers": 145582,
+      "delta_deg": 6.363
+    },
+    "iter1": {
+      "corridor_points": 400000,
+      "ground_inliers": 151343,
+      "delta_deg": 0.068
+    },
+    "iter2": {
+      "corridor_points": 400000,
+      "ground_inliers": 151305,
+      "delta_deg": 0.012
+    },
+    "tilt_deg": 22.875939109776986,
+    "sensor_height_m": 0.10122713946381356
+  },
+  "slam_guard": {
+    "applied": true,
+    "jump_poses": 24,
+    "steep_poses": 1551,
+    "revisit_inconsistent_poses": 37,
+    "bad_poses": 1816,
+    "segments": [
+      [
+        0,
+        4082
+      ],
+      [
+        5862,
+        6505
+      ],
+      [
+        6543,
+        7249
+      ]
+    ],
+    "kept_pose_range": [
+      0,
+      4062
+    ],
+    "kept_time_s": [
+      0.399071,
+      406.599
+    ],
+    "kept_path_m": 229.2374135214769,
+    "total_path_m": 402.89497047516176,
+    "kept_points": 10444000,
+    "dropped_points": 8620345,
+    "pass2": {
+      "applied": true,
+      "jump_poses": 0,
+      "steep_poses": 0,
+      "revisit_inconsistent_poses": 116,
+      "bad_poses": 116,
+      "kept_pose_range": [
+        0,
+        3300
+      ],
+      "kept_time_s": [
+        0.399071,
+        330.399
+      ],
+      "kept_path_m": 181.39192525883618,
+      "total_path_m": 229.2374135214769,
+      "kept_points": 7956000,
+      "dropped_points": 2488000
+    }
+  },
+  "rotation_matrix": [
+    [
+      0.9222507318337553,
+      0.006162234433087949,
+      0.3865431599432259
+    ],
+    [
+      0.01061006425666383,
+      0.9990928536329587,
+      -0.041241924737103024
+    ],
+    [
+      -0.3864466511286806,
+      0.04213664303599743,
+      0.9213487337295715
+    ]
+  ],
+  "offset_xyz": [
+    92.10659370882303,
+    -12.786378480670226,
+    4.4396419099413835
+  ],
+  "tilt_deg": 22.875939109776986,
+  "input_cloud": "C:\\Abdelrahman\\Engineering and Projects\\02 Engineering and Projects - Projects\\Univesity3DMapping\\runs\\KAU_Campus_Street_01\\extracted_bag\\raw_map.pcd",
+  "input_points": 19064345,
+  "leveled_points": 7910302,
+  "bounds_min": [
+    -107.02458190917969,
+    -61.4659538269043,
+    -13.27039623260498
+  ],
+  "bounds_max": [
+    107.02458190917969,
+    61.4659538269043,
+    25.04186248779297
+  ],
+  "road_ground_std_m": 1.8970367627757332,
+  "trajectory_z_span_m": [
+    -4.472991389972321,
+    2.1298766957468285
+  ]
+}

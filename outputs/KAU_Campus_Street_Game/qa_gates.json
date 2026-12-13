@@ -1,0 +1,113 @@
+{
+  "pass": true,
+  "gates": [
+    {
+      "gate": "leveling_converged_deg",
+      "value": 0.012,
+      "requirement": "< 0.10",
+      "pass": true
+    },
+    {
+      "gate": "road_length_m",
+      "value": 142.3,
+      "requirement": ">= 60",
+      "pass": true
+    },
+    {
+      "gate": "road_width_m",
+      "value": 11.69,
+      "requirement": "5 .. 20",
+      "pass": true
+    },
+    {
+      "gate": "road_max_grade",
+      "value": 0.111,
+      "requirement": "< 0.12 (10 m window)",
+      "pass": true
+    },
+    {
+      "gate": "road_max_bump_m",
+      "value": 0.079,
+      "requirement": "< 0.25 per station",
+      "pass": true
+    },
+    {
+      "gate": "bridge_clearance_m",
+      "value": 4.97,
+      "requirement": ">= 4.5",
+      "pass": true
+    },
+    {
+      "gate": "buildings",
+      "value": 18,
+      "requirement": ">= 1, heights 2.5..60 m",
+      "pass": true
+    },
+    {
+      "gate": "vegetation_items",
+      "value": 95,
+      "requirement": ">= 1",
+      "pass": true
+    },
+    {
+      "gate": "render_road_view",
+      "value": "mean 146 / std 64",
+      "requirement": "exists, not blank/burnt (std > 12, 15 < mean < 235)",
+      "pass": true
+    },
+    {
+      "gate": "render_bridge_view",
+      "value": "mean 113 / std 58",
+      "requirement": "exists, not blank/burnt (std > 12, 15 < mean < 235)",
+      "pass": true
+    },
+    {
+      "gate": "render_overview",
+      "value": "mean 122 / std 58",
+      "requirement": "exists, not blank/burnt (std > 12, 15 < mean < 235)",
+      "pass": true
+    },
+    {
+      "gate": "render_topdown",
+      "value": "mean 108 / std 53",
+      "requirement": "exists, not blank/burnt (std > 12, 15 < mean < 235)",
+      "pass": true
+    },
+    {
+      "gate": "file_fbx",
+      "value": "28.40 MB",
+      "requirement": ">= 1.0 MB",
+      "pass": true
+    },
+    {
+      "gate": "file_xodr",
+      "value": "0.01 MB",
+      "requirement": ">= 0.001 MB",
+      "pass": true
+    },
+    {
+      "gate": "osm_road_fit_rms_m",
+      "value": 1.59,
+      "requirement": "< 8 (map road vs OSM street, after anchoring)",
+      "pass": true
+    },
+    {
+      "gate": "opposite_carriageway_width_ratio",
+      "value": 0.91,
+      "requirement": "0.6 .. 1.4 x measured carriageway (divided street)",
+      "pass": true
+    },
+    {
+      "gate": "reference_render_coverage",
+      "value": 0.999,
+      "requirement": ">= 0.85 of the image below the horizon",
+      "pass": true
+    },
+    {
+      "gate": "reference_colour_dE",
+      "value": 17.7,
+      "requirement": "< 30 (real photo vs render, same pose)",
+      "pass": true
+    }
+  ]
+}

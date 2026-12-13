@@ -1,0 +1,52 @@
+{
+ "camera": true,
+ "frames_used": 116,
+ "wb_gains": [
+  1.662,
+  1.902,
+  1.729
+ ],
+ "coloured_fraction": 0.651,
+ "palette": {
+  "road": [
+   112.0,
+   112.0,
+   112.0
+  ],
+  "curb": [
+   120.6,
+   111.7,
+   110.6
+  ],
+  "sidewalk": [
+   108.4,
+   97.0,
+   96.8
+  ],
+  "ground_far": [
+   116.4,
+   99.7,
+   99.2
+  ]
+ },
+ "markings": [
+  {
+   "offset_m": -4.25,
+   "style": "dashed",
+   "intensity_ratio": 2.28,
+   "coverage": 0.25
+  },
+  {
+   "offset_m": -2.85,
+   "style": "solid",
+   "intensity_ratio": 1.74,
+   "coverage": 0.78
+  },
+  {
+   "offset_m": 4.55,
+   "style": "solid",
+   "intensity_ratio": 1.7,
+   "coverage": 0.69
+  }
+ ]
+}

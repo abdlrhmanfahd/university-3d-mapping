@@ -22,3 +22,8 @@ desktop.ini
 
 # Raw capture sessions (multi-GB bags) stay local
 sessions/
+
+# Published deliverables (scripts/publish_outputs.py) are committed on purpose
+!outputs/**
+!outputs/**/*.zip
+!outputs/**/*.blend
