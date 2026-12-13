@@ -89,3 +89,7 @@ blender:
   qa_height: 720
   sun_elevation_deg: 58.0
   sun_azimuth_deg: 145.0
+
+# OpenStreetMap geo-reference (s4_georef.py). Usually set per site with <session>/geo_anchor.json instead.
+georef:
+  anchor: null   # {landmark: bridge, lat: .., lon: .., drive_bearing_deg: ..}

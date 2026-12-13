@@ -125,6 +125,7 @@ def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg, lay
     max_err = float(ocfg.get("simplify_max_error", 0.45))
 
     layout_cl = None
+    geo = None
     if layout_json and os.path.exists(layout_json):
         # Game mode: the modelled road centre-line (smoothed, U-turn-free, with measured heights) and its
         # measured width drive the lanes, so CARLA's waypoints sit exactly on the modelled asphalt.
@@ -132,6 +133,7 @@ def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg, lay
         with open(layout_json, "r", encoding="utf-8") as f:
             lay = _json.load(f)
         layout_cl = np.asarray(lay["road"]["centerline"], dtype=np.float64)
+        geo = lay.get("geo")
         lanes = max(1, n_right) + max(1, n_left)
         lane_w = round(float(lay["road"]["mean_width_m"]) / lanes, 2)
         raw_xy = layout_cl[:, :2]
@@ -176,8 +178,10 @@ def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg, lay
         rid = i + 1
         pred_id = i if i > 0 else None
         succ_id = (i + 2) if i < n_seg - 1 else None
+        from xml.sax.saxutils import quoteattr
+        base_name = (geo or {}).get("road_name_en") or run_name
         r_xml, seg_len = make_road_xml(
-            rid, f"{run_name}_Seg{rid}",
+            rid, quoteattr(f"{base_name} Seg{rid}")[1:-1],
             nodes[i], nodes[i + 1],
             float(node_zs[i]), float(node_zs[i + 1]),
             pred_id, succ_id, lane_w, n_right, n_left,
@@ -195,7 +199,8 @@ def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg, lay
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<OpenDRIVE>\n'
         f'  <header revMajor="1" revMinor="4" name="{run_name}" version="1.00" '
-        f'north="{north:.2f}" south="{south:.2f}" east="{east:.2f}" west="{west:.2f}"/>\n'
+        f'north="{north:.2f}" south="{south:.2f}" east="{east:.2f}" west="{west:.2f}"'
+        + (f'>\n    <geoReference><![CDATA[{geo["proj"]}]]></geoReference>\n  </header>\n' if geo else '/>\n')
         + "\n".join(roads_xml)
         + "\n</OpenDRIVE>\n"
     )

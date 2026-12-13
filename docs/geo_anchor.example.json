@@ -1,0 +1,7 @@
+{
+  "landmark": "bridge",
+  "lat": 21.0,
+  "lon": 39.0,
+  "drive_bearing_deg": 75,
+  "_help": "Copy to <session>/geo_anchor.json (or a parent folder to cover every capture of the site). landmark = bridge | road_start | road_end (detected automatically). lat/lon = that landmark's WGS84 position, e.g. right-click it in Google Maps. drive_bearing_deg = optional compass direction you drove (0 N, 90 E, 180 S, 270 W); it settles which way the map faces."
+}

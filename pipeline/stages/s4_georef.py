@@ -1,0 +1,296 @@
+"""Stage 4c (game map): OpenStreetMap geo-referencing, real names and context buildings.
+
+What code can and cannot do here (see docs/LESSONS_LEARNED.md #33):
+
+* The street's *direction* and *lateral position* are well constrained by OSM.
+* *Where along the street* a short, straight capture sits is NOT: a straight road matches OSM equally well at every
+  offset, and the QCar2 has no GPS. Guessing would silently misplace the map by up to the street length.
+
+So the pipeline needs ONE human input per site, written once and reused for every later capture of that street:
+`geo_anchor.json` in the session folder (or any parent folder up to the drive root, or `georef.anchor` in the config):
+
+    {"landmark": "bridge",            # a feature the pipeline detects itself: bridge | road_start | road_end
+     "lat": 21.49712, "lon": 39.24611, # its WGS84 position (e.g. right-click it in Google Maps)
+     "drive_bearing_deg": 75}           # optional: compass bearing you drove (0 = north, 90 = east)
+
+Without an anchor the run is reported as "not geo-referenced" (never guessed). With it, the layout is rotated so
++X = east and +Y = north (what CARLA's GNSS sensor assumes), the OpenDRIVE header gets a <geoReference>, the road gets
+its OSM name, LiDAR buildings inside OSM building outlines get their names, and OSM buildings the LiDAR did not reach
+are added as context blocks.
+"""
+
+import glob
+import json
+import math
+import os
+import xml.etree.ElementTree as ET
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+LEVEL_H = 3.5
+
+
+def find_osm(session_dir):
+    if not session_dir or not os.path.isdir(session_dir):
+        return None
+    hits = sorted(glob.glob(os.path.join(session_dir, "**", "*.osm"), recursive=True))
+    return hits[0] if hits else None
+
+
+def parse_osm(path):
+    """Ways in a local east/north metre frame around the file's bounds centre (equirectangular; fine below ~2 km)."""
+    root = ET.parse(path).getroot()
+    nodes = {n.get("id"): (float(n.get("lat")), float(n.get("lon"))) for n in root.iter("node")}
+    b = root.find("bounds")
+    if b is not None:
+        lat0 = 0.5 * (float(b.get("minlat")) + float(b.get("maxlat")))
+        lon0 = 0.5 * (float(b.get("minlon")) + float(b.get("maxlon")))
+    else:
+        ll = np.array(list(nodes.values()))
+        lat0, lon0 = float(ll[:, 0].mean()), float(ll[:, 1].mean())
+    kx, ky = 111320.0 * math.cos(math.radians(lat0)), 110574.0
+    ways = []
+    for w in root.iter("way"):
+        tags = {t.get("k"): t.get("v") for t in w.iter("tag")}
+        refs = [nd.get("ref") for nd in w.iter("nd") if nd.get("ref") in nodes]
+        if len(refs) < 2:
+            continue
+        xy = np.array([((nodes[r][1] - lon0) * kx, (nodes[r][0] - lat0) * ky) for r in refs])
+        ways.append({"tags": tags, "xy": xy})
+    return {"lat0": lat0, "lon0": lon0, "kx": kx, "ky": ky, "ways": ways}
+
+
+def ll_to_en(osm, lat, lon):
+    return np.array([(lon - osm["lon0"]) * osm["kx"], (lat - osm["lat0"]) * osm["ky"]])
+
+
+def en_to_ll(osm, e, n):
+    return osm["lat0"] + n / osm["ky"], osm["lon0"] + e / osm["kx"]
+
+
+def find_anchor(session_dir, cfg):
+    a = (cfg.get("georef") or {}).get("anchor")
+    if a:
+        return a, "config"
+    d = os.path.abspath(session_dir) if session_dir else None
+    while d:
+        p = os.path.join(d, "geo_anchor.json")
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as f:
+                return json.load(f), p
+        nd = os.path.dirname(d)
+        if nd == d:
+            break
+        d = nd
+    return None, None
+
+
+def _densify(P, step=1.0):
+    out = []
+    for a, c in zip(P[:-1], P[1:]):
+        n = max(1, int(np.linalg.norm(c - a) / step))
+        out += [a + (c - a) * k / n for k in range(n)]
+    out.append(P[-1])
+    return np.array(out)
+
+
+def landmark_xy(layout, name):
+    cl = np.asarray(layout["road"]["centerline"])[:, :2]
+    if name == "road_start":
+        return cl[0]
+    if name == "road_end":
+        return cl[-1]
+    if name == "bridge":
+        ov = [o for o in layout["objects"] if o["type"] == "overhead"]
+        return np.asarray(ov[0]["center"][:2]) if ov else None
+    return None
+
+
+def _rot(psi):
+    c, s = math.cos(psi), math.sin(psi)
+    return np.array([[c, -s], [s, c]])
+
+
+def rotate_layout(layout, psi):
+    """Rotate every planar coordinate of the layout by psi about the origin (z untouched)."""
+    R = _rot(psi)
+
+    def p2(p):
+        q = R @ np.asarray(p[:2], float)
+        return [round(float(q[0]), 3), round(float(q[1]), 3)] + list(p[2:])
+
+    road = layout["road"]
+    road["centerline"] = [p2(p) for p in road["centerline"]]
+    for o in layout["objects"]:
+        if "center" in o:
+            o["center"] = p2(o["center"])
+        if "axis" in o:
+            a = R @ np.asarray(o["axis"][:2], float)
+            o["axis"] = [round(float(a[0]), 4), round(float(a[1]), 4)]
+        for k in ("footprint", "polyline"):
+            if k in o:
+                o[k] = [p2(p) for p in o[k]]
+    return layout
+
+
+def rotate_reference_views(path, psi):
+    if not os.path.exists(path):
+        return
+    refs = json.load(open(path, encoding="utf-8"))
+    Rz = np.eye(3)
+    Rz[:2, :2] = _rot(psi)
+    for r in refs:
+        r["C"] = (Rz @ np.asarray(r["C"])).tolist()
+        r["R_cw"] = (np.asarray(r["R_cw"]) @ Rz.T).tolist()
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(refs, f, indent=1)
+
+
+def _street_near(osm, pt, radius=80.0):
+    """Named road (or any highway) with the most geometry near pt; returns (name_en, name, densified points)."""
+    best, best_n = None, 0
+    groups = {}
+    for w in osm["ways"]:
+        t = w["tags"]
+        if "highway" not in t or t.get("highway") in ("footway", "path", "steps", "cycleway"):
+            continue
+        key = t.get("name:en") or t.get("name") or f"_{t.get('highway')}"
+        groups.setdefault(key, []).append(w)
+    for key, ws in groups.items():
+        P = np.vstack([_densify(w["xy"]) for w in ws])
+        n = int(np.sum(np.linalg.norm(P - pt, axis=1) < radius))
+        if n > best_n and not key.startswith("_service"):
+            best, best_n = (key, ws, P), n
+    if best is None:
+        return None
+    key, ws, P = best
+    t = ws[0]["tags"]
+    return {"name_en": t.get("name:en") or t.get("name") or "", "name": t.get("name") or "", "pts": P}
+
+
+def georeference(layout, osm, anchor, cfg=None):
+    """Return (info, psi, T) where map_EN = R(psi) @ local + T, or info with status != 'anchored'."""
+    info = {"osm": True}
+    if not anchor:
+        info.update({"status": "unanchored",
+                     "reason": "no geo_anchor.json: along-street position is ambiguous without GPS (LESSONS #33)"})
+        return info, None, None
+    lm = anchor.get("landmark", "bridge")
+    lx = landmark_xy(layout, lm)
+    if lx is None:
+        info.update({"status": "failed", "reason": f"landmark '{lm}' not detected in this capture"})
+        return info, None, None
+    a_en = ll_to_en(osm, float(anchor["lat"]), float(anchor["lon"]))
+    st = _street_near(osm, a_en)
+    if st is None:
+        info.update({"status": "failed", "reason": "no OSM road within 80 m of the anchor"})
+        return info, None, None
+    # street direction near the anchor (PCA)
+    P = st["pts"][np.linalg.norm(st["pts"] - a_en, axis=1) < 150.0]
+    ev, evec = np.linalg.eigh(np.cov((P - P.mean(0)).T))
+    phi = math.atan2(evec[1, -1], evec[0, -1])
+    cl = np.asarray(layout["road"]["centerline"])[:, :2]
+    d = cl[-1] - cl[0]  # centre-line runs in driving order
+    th = math.atan2(d[1], d[0])
+    cands = [phi - th, phi + math.pi - th]
+    tree = cKDTree(st["pts"])
+
+    def fit(psi):
+        T = a_en - _rot(psi) @ lx
+        clw = cl @ _rot(psi).T + T
+        dist = tree.query(clw)[0]
+        return T, float(np.sqrt(np.mean(dist ** 2)))
+
+    fits = [(psi,) + fit(psi) for psi in cands]
+    if anchor.get("drive_bearing_deg") is not None:
+        want = math.radians(90.0 - float(anchor["drive_bearing_deg"]))  # compass bearing -> ENU angle
+        psi, T, rms = min(fits, key=lambda f: abs(math.atan2(math.sin(th + f[0] - want), math.cos(th + f[0] - want))))
+        heading_src = "drive_bearing_deg"
+    else:
+        fits.sort(key=lambda f: f[2])
+        psi, T, rms = fits[0]
+        heading_src = "osm_fit"
+        if fits[1][2] < 1.15 * fits[0][2]:
+            info["heading_ambiguous"] = True
+    lat_o, lon_o = en_to_ll(osm, T[0], T[1])
+    info.update({"status": "anchored", "anchor": anchor, "landmark_local_xy": [round(float(v), 3) for v in lx],
+                 "yaw_deg": round(math.degrees(psi), 3), "heading_from": heading_src,
+                 "origin_lat": round(lat_o, 8), "origin_lon": round(lon_o, 8),
+                 "osm_road_rms_m": round(rms, 2), "road_name_en": st["name_en"], "road_name": st["name"],
+                 "proj": f"+proj=tmerc +lat_0={lat_o:.8f} +lon_0={lon_o:.8f} +k=1 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"})
+    return info, psi, T
+
+
+def _poly_contains(poly, pts):
+    from matplotlib.path import Path
+    return Path(poly).contains_points(pts)
+
+
+def add_osm_names_and_context(layout, osm, T, road_name_en, max_dist=120.0):
+    """After the layout is in the ENU-aligned map frame: name LiDAR buildings inside OSM outlines and add OSM
+    buildings the LiDAR never reached (outside every LiDAR block, within max_dist of the road) as context."""
+    cl = np.asarray(layout["road"]["centerline"])[:, :2]
+    ctree = cKDTree(cl)
+    lidar_b = [o for o in layout["objects"] if o["type"] == "building"]
+    added, named = 0, 0
+    for w in osm["ways"]:
+        t = w["tags"]
+        if "building" not in t:
+            continue
+        poly = w["xy"] - T  # OSM EN -> map frame (map = EN - T after rotation)
+        if np.allclose(poly[0], poly[-1]):
+            poly = poly[:-1]
+        if len(poly) < 3:
+            continue
+        nm = t.get("name:en") or t.get("name") or ""
+        inside = [o for o in lidar_b if _poly_contains(poly, np.asarray([o["center"][:2]]))[0]]
+        for o in inside:
+            if nm:
+                o["name"] = nm
+                named += 1
+        if inside or float(ctree.query(poly.mean(0))[0]) > max_dist:
+            continue
+        lv = t.get("building:levels")
+        h = float(t.get("height", "0").split()[0] or 0) or (float(lv) * LEVEL_H if lv else 12.0)
+        c = poly.mean(0)
+        ev, evec = np.linalg.eigh(np.cov((poly - c).T))
+        ax = evec[:, -1]
+        layout["objects"].append({"type": "building", "source": "osm", "name": nm, "style": "closed",
+                                  "center": [round(float(c[0]), 3), round(float(c[1]), 3)],
+                                  "axis": [round(float(ax[0]), 4), round(float(ax[1]), 4)],
+                                  "length": 0.0, "width": 0.0, "height": round(h, 2), "floors": int(max(1, round(h / 3.2))),
+                                  "ground_z": None, "footprint": [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in poly]})
+        added += 1
+    layout["road"]["name"] = road_name_en
+    return {"osm_buildings_added": added, "lidar_buildings_named": named}
+
+
+def run_georef(layout_json, run_dir, session_dir, cfg):
+    """Stage-4 hook: geo-reference the saved layout in place. Writes geo_reference.json; returns the info dict."""
+    osm_path = find_osm(session_dir)
+    out = os.path.join(run_dir, "geo_reference.json")
+    if not osm_path:
+        info = {"osm": False, "status": "no_osm"}
+    else:
+        osm = parse_osm(osm_path)
+        layout = json.load(open(layout_json, encoding="utf-8"))
+        anchor, src = find_anchor(session_dir, cfg)
+        info, psi, T = georeference(layout, osm, anchor, cfg)
+        info["osm_file"] = osm_path
+        if src:
+            info["anchor_source"] = src
+        if info["status"] == "anchored":
+            rotate_layout(layout, psi)
+            rotate_reference_views(os.path.join(run_dir, "reference_views.json"), psi)
+            info.update(add_osm_names_and_context(layout, osm, T, info["road_name_en"]))
+            layout["geo"] = {k: info[k] for k in ("origin_lat", "origin_lon", "yaw_deg", "proj", "road_name_en", "road_name")}
+            cnt = {}
+            for o in layout["objects"]:
+                cnt[o["type"]] = cnt.get(o["type"], 0) + 1
+            layout["counts"].update({k: v for k, v in cnt.items()})
+            with open(layout_json, "w", encoding="utf-8") as f:
+                json.dump(layout, f, indent=1)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(info, f, indent=1, ensure_ascii=False, default=float)
+    return info

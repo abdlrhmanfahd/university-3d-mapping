@@ -152,6 +152,34 @@ below the horizon).
 > Never read colour from the point cloud's RGB fields: FAST-LIO / CloudCompare store an intensity colour map there
 > (LESSONS_LEARNED #30).
 
+## 5c. Geo-reference (OpenStreetMap) {#geo-reference}
+
+`s4_georef.py` reads the session's `map.osm`. It uses OSM for the street's **direction, name and surroundings**. It does
+**not** guess where along the street the capture sits: the QCar2 has no GPS, and a straight road fits OSM equally well at
+every position. On KAU the fit is flat from −240 m to +200 m along a 590 m street, in both directions, so a guess could
+be off by hundreds of metres without any warning.
+
+So each **site** needs one input, written once and reused for every later capture of that street: copy
+[`geo_anchor.example.json`](geo_anchor.example.json) to `<session>/geo_anchor.json`. A parent folder covers all
+sessions below it. Fill in:
+
+| Field | Meaning |
+| --- | --- |
+| `landmark` | a feature the pipeline detects itself: `bridge`, `road_start` or `road_end` |
+| `lat`, `lon` | that landmark's WGS84 position (right-click it in Google Maps → copy coordinates) |
+| `drive_bearing_deg` | optional compass bearing you drove (0 = N, 90 = E); settles which way the map faces |
+
+With an anchor the pipeline:
+- rotates the map so +X = east and +Y = north (CARLA's GNSS sensor assumes that frame)
+- writes `<geoReference>` (transverse Mercator at the map origin) into the `.xodr`
+- names the road from OSM (`Al-Oloum Street`) and names LiDAR buildings that fall inside OSM building outlines
+- adds OSM buildings the LiDAR never reached as context blocks (height from `height` or `building:levels`, else 12 m)
+- checks the result with the gate `osm_road_fit_rms_m < 8`
+
+Without an anchor, `QA_REPORT.md` says **not geo-referenced** and explains how to enable it. The map is unchanged.
+
+Output: `geo_reference.json` (status, origin lat/lon, yaw, PROJ string, road names, RMS).
+
 ## 6. Scene builder (`blender_game_builder.py`)
 
 * **Road** — cambered asphalt with yellow edge lines and a white 3 m / 9 m dashed centre line. Saudi black/yellow
@@ -233,6 +261,7 @@ Stage 7 runs `qa_gates()` and writes `qa_gates.json`. The verdict goes at the to
 | `file_fbx`, `file_xodr` | exist, FBX ≥ 1 MB | failed export |
 | `reference_render_coverage` | ≥ 0.85 | reference camera under the road or missing geometry |
 | `reference_colour_dE` | < 30 | render doesn't match the real photos |
+| `osm_road_fit_rms_m` | < 8 m (only when anchored) | anchor or heading wrong |
 | `drive_video` | > 0.2 MB (with `--chase`) | failed video |
 
 Every mistake found while building this is logged with its guard in [LESSONS_LEARNED.md](LESSONS_LEARNED.md).

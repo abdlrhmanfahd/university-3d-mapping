@@ -176,6 +176,15 @@ def qa_gates(run_dir, run_name, want_video=False):
         fp = os.path.join(run_dir, f)
         sz = os.path.getsize(fp) / 1e6 if os.path.exists(fp) else 0
         gate(f"file_{f.split('.')[-1]}", f"{sz:.2f} MB", f">= {mb} MB", sz >= mb)
+    gp = os.path.join(run_dir, "geo_reference.json")
+    if os.path.exists(gp):
+        g = json.load(open(gp, encoding="utf-8"))
+        if g.get("status") == "anchored":
+            # OSM street lines are approximate (and a dual carriageway is drawn as two lines), so allow a few metres
+            gate("osm_road_fit_rms_m", g.get("osm_road_rms_m"), "< 8 (map road vs OSM street, after anchoring)",
+                 (g.get("osm_road_rms_m") or 99) < 8)
+        elif g.get("status") == "failed":
+            gate("osm_georef", g.get("reason"), "anchor resolves", False)
     rc = reference_compare(run_dir)
     if rc is not None:
         dE, cov = rc
@@ -227,6 +236,18 @@ def write_qa_report(run_dir, run_name, meta, gates=None):
     for f in ("qa_road_view.png", "qa_bridge_view.png", "qa_overview.png", "qa_topdown.png", "qa_drive_speedup.mp4", "layout_preview.png"):
         if os.path.exists(os.path.join(run_dir, f)):
             lines.append(f"| {f.replace('qa_', '').split('.')[0]} | `{f}` |")
+    gp = os.path.join(run_dir, "geo_reference.json")
+    if os.path.exists(gp):
+        g = json.load(open(gp, encoding="utf-8"))
+        lines += ["", "## 4b. Geo-reference (OpenStreetMap)"]
+        if g.get("status") == "anchored":
+            lines += [f"- Road: **{g.get('road_name_en')}** ({g.get('road_name')})",
+                      f"- Map origin: {g['origin_lat']:.7f}, {g['origin_lon']:.7f}; map rotated {g['yaw_deg']:.1f} deg so +X = east",
+                      f"- OSM road fit RMS {g.get('osm_road_rms_m')} m; OSM context buildings added: {g.get('osm_buildings_added', 0)}",
+                      f"- OpenDRIVE geoReference: `{g.get('proj')}`"]
+        else:
+            lines += [f"- Not geo-referenced: {g.get('reason', g.get('status'))}",
+                      "- To enable: put `geo_anchor.json` in the session folder (see docs/OUTDOOR_GAME_MAP.md#geo-reference)"]
     lines += ["", "## 5. CARLA package", f"- `{run_name}_CARLA_Package.zip` -> see docs/OUTDOOR_GAME_MAP.md#importing-into-carla", ""]
     p = os.path.join(run_dir, "QA_REPORT.md")
     with open(p, "w", encoding="utf-8") as f:
@@ -296,6 +317,13 @@ def run_game_pipeline(cloud_path, traj_path, run_dir, run_name, cfg, repo_dir, f
         cam_src = find_camera_source(traj_path, session_dir, repo_dir, cfg)
         print(f"[Stage 4] Camera frames for colour: {cam_src['images_index'] if cam_src else 'none found (neutral colours)'}")
         layout_json, _, st4 = run_stage_4_game(seg, traj_lvl, run_dir, cfg, clean_ply=clean, cam_src=cam_src)
+        from pipeline.stages.s4_georef import run_georef
+        geo = run_georef(layout_json, run_dir, session_dir, cfg)
+        print(f"[Stage 4] OSM geo-reference: {geo.get('status')}"
+              + (f" -> origin {geo['origin_lat']:.6f},{geo['origin_lon']:.6f}, yaw {geo['yaw_deg']:.1f} deg, "
+                 f"road '{geo['road_name_en']}', OSM road RMS {geo['osm_road_rms_m']} m" if geo.get("status") == "anchored"
+                 else f" ({geo.get('reason', '')})"))
+        st4["georef"] = geo.get("status")
         mark_stage_done(run_dir, STAGE_KEYS[4], st4)
 
     if todo(5):

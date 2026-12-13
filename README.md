@@ -182,6 +182,7 @@ python pipeline_game.py --session sessions\Campus_Street --run-name KAU_Campus_S
   bollards, open-deck car-park facades, and road markings only where LiDAR intensity shows paint.
 - **Blender builder** (`pipeline/blender_game_builder.py`): cambered road with markings, curbs and sidewalks, terrain to the horizon, textured buildings,
   glass-and-steel arch bridge with stair towers, instanced assets. Exports `_carla.fbx`, `_map.glb` and `.xodr`, then `_CARLA_Package.zip`.
+- **OpenStreetMap geo-reference** (`s4_georef.py`): real road and building names, OSM context buildings, and a GPS `<geoReference>` in the `.xodr`, from one `geo_anchor.json` per site (the QCar2 has no GPS; see the guide for why the code never guesses).
 - **Automatic QA gates**: leveling convergence, road grade and bumps, widths, bridge clearance, building heights, render exposure, file sizes. The agent or a person only needs to look when a gate fails.
   Every error from building this is logged with its guard in [docs/LESSONS_LEARNED.md](docs/LESSONS_LEARNED.md).
 - **Web UI**: `python app.py` → *Output: Game-ready CARLA map*.
