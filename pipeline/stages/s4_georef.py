@@ -379,6 +379,10 @@ def run_georef(layout_json, run_dir, session_dir, cfg):
                                        "_note": "derived; copy to the site folder as geo_anchor.json for future captures"}
             layout["geo"] = {k: info[k] for k in ("origin_lat", "origin_lon", "yaw_deg", "proj", "road_name_en", "road_name")}
             try:
+                info["parking"] = fuse_parking_structures(layout, osm, T, run_dir)
+            except Exception as e:
+                info["parking_error"] = repr(e)
+            try:
                 info["fusion"] = fuse_carriageways(layout, osm, T, run_dir, (cfg.get("_runtime") or {}).get("traj_path"))
             except Exception as e:
                 info["fusion_error"] = repr(e)
@@ -632,4 +636,70 @@ def fuse_carriageways(layout, osm, T, run_dir, mat_pre_path, lane_width_m=3.5):
                                          "return_track_p10_50_90": None if track is None else [round(float(v), 2) for v in track],
                                          "objects_removed": len(layout["objects"]) - len(keep)}})
     layout["objects"] = keep
+    return out
+
+
+def fuse_parking_structures(layout, osm, T, run_dir, min_cover=0.2, min_tall=0.5):
+    """OSM amenity=parking says WHERE a car park is (and its outline), not whether it is a surface lot or a
+    multi-storey building. LiDAR decides: if returns cover the outline and most are > 2.5 m above the road, it is a
+    parking structure -> one building with the OSM outline and the LiDAR height; LiDAR fragments inside it (trees,
+    walls, canopies, shrubs) are replaced (LESSONS #40)."""
+    from matplotlib.path import Path
+    from pipeline.io_utils import load_ply
+    from pipeline.stages.s4_game_layout import make_road_surface_fn
+    xyz, _, _ = load_ply(os.path.join(run_dir, "clean_cloud.ply"))
+    xy = xyz[:, :2] @ _rot(math.radians(layout["geo"]["yaw_deg"])).T
+    hag = xyz[:, 2] - make_road_surface_fn(layout["road"])(xy)
+    out = []
+    for w in osm["ways"]:
+        tg = w["tags"]
+        if tg.get("amenity") != "parking":
+            continue
+        osm_surface = tg.get("parking") in ("surface", "street_side", "lane")
+        poly = w["xy"] - T
+        if np.allclose(poly[0], poly[-1]):
+            poly = poly[:-1]
+        path = Path(poly)
+        m = path.contains_points(xy)
+        if m.sum() < 500:
+            continue
+        # coverage: fraction of the outline's 2 m cells that hold any LiDAR return
+        lo, hi = poly.min(0), poly.max(0)
+        gx, gy = np.meshgrid(np.arange(lo[0], hi[0], 2.0) + 1, np.arange(lo[1], hi[1], 2.0) + 1)
+        cells = np.column_stack([gx.ravel(), gy.ravel()])
+        cells = cells[path.contains_points(cells)]
+        hit = set(map(tuple, np.floor((xy[m] - lo) / 2.0).astype(int)))
+        cover = len(hit) / max(len(cells), 1)
+        h = hag[m]
+        tall = float(np.mean(h > 2.5))
+        rec = {"osm_way": tg.get("name") or "parking", "lidar_points": int(m.sum()), "coverage": round(cover, 2),
+               "tall_fraction": round(tall, 2)}
+        if osm_surface:
+            # OSM explicitly says open-air: never overrule it silently; report a conflict if LiDAR disagrees
+            rec["decision"] = "osm_surface" + ("_CONFLICT_lidar_tall" if cover >= min_cover and tall >= min_tall else "")
+            out.append(rec)
+            continue
+        if cover >= min_cover and tall >= min_tall:
+            # roof level: 85th percentile of the elevated returns (95th picks up trees / lamp posts / the arch)
+            height = float(np.clip(np.percentile(h[h > 2.5], 85), 3.0, 30.0))
+            keep = []
+            for o in layout["objects"]:
+                if o["type"] in ("tree", "shrub", "wall", "canopy", "pole", "bollard", "barrier", "building") and \
+                        path.contains_point(o["center"][:2]):
+                    continue
+                keep.append(o)
+            removed = len(layout["objects"]) - len(keep)
+            c = poly.mean(0)
+            ev, evec = np.linalg.eigh(np.cov((poly - c).T))
+            ax = evec[:, -1]
+            keep.append({"type": "building", "source": "osm+lidar", "name": tg.get("name") or "Parking structure",
+                         "style": "open_deck", "center": [round(float(c[0]), 3), round(float(c[1]), 3)],
+                         "axis": [round(float(ax[0]), 4), round(float(ax[1]), 4)], "length": 0.0, "width": 0.0,
+                         "height": round(height, 2), "floors": int(max(1, round(height / 3.2))), "ground_z": None,
+                         "footprint": [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in poly]})
+            layout["objects"] = keep
+            rec.update({"decision": "parking_structure", "height_m": round(height, 2), "lidar_objects_replaced": removed})
+        else:
+            rec["decision"] = "surface_or_unseen"
+        out.append(rec)
     return out

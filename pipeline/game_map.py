@@ -251,6 +251,9 @@ def write_qa_report(run_dir, run_name, meta, gates=None):
                       f"- Map origin: {g['origin_lat']:.7f}, {g['origin_lon']:.7f}; map rotated {g['yaw_deg']:.1f} deg so +X = east",
                       f"- OSM road fit RMS {g.get('osm_road_rms_m')} m; OSM context buildings added: {g.get('osm_buildings_added', 0)}",
                       f"- OpenDRIVE geoReference: `{g.get('proj')}`"]
+            for pk in g.get("parking") or []:
+                lines.append(f"- OSM parking '{pk['osm_way']}': {pk['decision']} (LiDAR coverage {pk['coverage']}, "
+                             f"tall {pk['tall_fraction']}" + (f", height {pk['height_m']} m" if "height_m" in pk else "") + ")")
             fu = g.get("fusion") or {}
             if fu:
                 lines.append(f"- OSM x LiDAR fusion: measured carriageway one-way={fu.get('measured_oneway', False)}; "
