@@ -276,7 +276,20 @@ def run_georef(layout_json, run_dir, session_dir, cfg):
         osm = parse_osm(osm_path)
         layout = json.load(open(layout_json, encoding="utf-8"))
         anchor, src = find_anchor(session_dir, cfg)
+        mat_pre = (cfg.get("_runtime") or {}).get("traj_path")
+        hyps = uturn_hypotheses(layout, osm, detect_uturn(mat_pre, os.path.join(run_dir, "origin_offset.json")))
+        if anchor and anchor.get("hypothesis"):
+            pick = [h for h in hyps if h["id"] == int(anchor["hypothesis"])]
+            if pick:
+                h = pick[0]
+                lat_c, lon_c = h["bridge_lat_lon"] if "bridge_lat_lon" in h else h["uturn_lat_lon"]
+                anchor = {"landmark": "bridge" if "bridge_lat_lon" in h else "road_end", "lat": lat_c, "lon": lon_c,
+                          "drive_bearing_deg": h["drive_bearing_deg"], "from_hypothesis": h["id"]}
         info, psi, T = georeference(layout, osm, anchor, cfg)
+        if info["status"] != "anchored" and hyps:
+            info["hypotheses"] = hyps
+            info["reason"] = (info.get("reason", "") + f"; {len(hyps)} placements fit the U-turn + OSM crossovers: "
+                              "confirm one with geo_anchor.json {\"hypothesis\": N}")
         info["osm_file"] = osm_path
         if src:
             info["anchor_source"] = src
@@ -294,3 +307,92 @@ def run_georef(layout_json, run_dir, session_dir, cfg):
     with open(out, "w", encoding="utf-8") as f:
         json.dump(info, f, indent=1, ensure_ascii=False, default=float)
     return info
+
+
+# ------------------------------------------------------------------------- U-turn hypotheses (no anchor yet)
+
+def detect_uturn(mat_pre_path, origin_offset_json, min_turn_deg=150.0, window_m=30.0):
+    """A U-turn on a divided street can only happen at a crossover: find it in the raw FAST-LIO track (XY stays
+    usable a while after the SLAM guard's cut). Returns (uturn_local_xy, outbound_dir_local) or None."""
+    from pipeline.io_utils import load_fastlio_mat_pre
+    if not (mat_pre_path and os.path.exists(mat_pre_path) and os.path.exists(origin_offset_json)):
+        return None
+    m = load_fastlio_mat_pre(mat_pre_path)
+    o = json.load(open(origin_offset_json, encoding="utf-8"))
+    p = (m["xyz"] @ np.asarray(o["rotation_matrix"]).T - np.asarray(o["offset_xyz"]))[:, :2]
+    s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    grid = np.arange(0.0, s[-1], 1.0)
+    q = np.column_stack([np.interp(grid, s, p[:, 0]), np.interp(grid, s, p[:, 1])])
+    hd = np.arctan2(*np.gradient(q, axis=0)[:, ::-1].T)
+    w = int(window_m)
+    for i in range(10, len(q) - w):
+        d = math.degrees(abs(math.atan2(math.sin(hd[i + w] - hd[i]), math.cos(hd[i + w] - hd[i]))))
+        if d > min_turn_deg:
+            apex = q[i:i + w][np.argmax(np.linalg.norm(q[i:i + w] - q[i], axis=1))]
+            out = q[i] - q[max(0, i - 40)]
+            return apex, out / (np.linalg.norm(out) + 1e-9)
+    return None
+
+
+def osm_crossovers(osm, street_name):
+    ways = [w for w in osm["ways"] if (w["tags"].get("name:en") or w["tags"].get("name")) == street_name]
+    if len(ways) < 2:
+        return []
+    trees = [cKDTree(_densify(w["xy"])) for w in ways]
+    out = []
+    for w in osm["ways"]:
+        if "highway" not in w["tags"] or any(w is s for s in ways) or len(w["xy"]) > 3:
+            continue
+        e0, e1 = w["xy"][0], w["xy"][-1]
+        hits0 = [k for k, tr in enumerate(trees) if tr.query(e0)[0] < 1.0]
+        hits1 = [k for k, tr in enumerate(trees) if tr.query(e1)[0] < 1.0]
+        if hits0 and hits1 and set(hits0) != set(hits1):
+            out.append(0.5 * (e0 + e1))
+    for w in ways:  # carriageway ends that meet the other carriageway
+        for e in (w["xy"][0], w["xy"][-1]):
+            if sum(tr.query(e)[0] < 1.0 for tr in trees) >= 2 and not any(np.linalg.norm(e - c) < 5 for c in out):
+                out.append(e)
+    return out
+
+
+def uturn_hypotheses(layout, osm, uturn, street_name=None, max_rms=8.0):
+    """Each OSM crossover x each travel direction -> a candidate placement (yaw, T) with its road-fit RMS and where
+    the detected bridge would be. The user confirms one number in geo_anchor.json ({"hypothesis": k})."""
+    if uturn is None:
+        return []
+    apex, out_dir = uturn
+    names = {}
+    for w in osm["ways"]:
+        nm = w["tags"].get("name:en") or w["tags"].get("name")
+        if nm and "highway" in w["tags"]:
+            names[nm] = names.get(nm, 0) + 1
+    street_name = street_name or (max(names, key=names.get) if names else None)
+    if not street_name:
+        return []
+    P = np.vstack([_densify(w["xy"]) for w in osm["ways"] if (w["tags"].get("name:en") or w["tags"].get("name")) == street_name])
+    tree = cKDTree(P)
+    cl = np.asarray(layout["road"]["centerline"])[:, :2]
+    br = landmark_xy(layout, "bridge")
+    hyps = []
+    for c in osm_crossovers(osm, street_name):
+        loc = P[np.linalg.norm(P - c, axis=1) < 120]
+        if len(loc) < 5:
+            continue
+        ev, evec = np.linalg.eigh(np.cov((loc - loc.mean(0)).T))
+        for sgn in (1, -1):
+            u = evec[:, -1] * sgn
+            psi = math.atan2(u[1], u[0]) - math.atan2(out_dir[1], out_dir[0])
+            Rm = _rot(psi)
+            T = c - Rm @ apex
+            rms = float(np.sqrt(np.mean(np.minimum(tree.query(cl @ Rm.T + T)[0], 50.0) ** 2)))
+            if rms > max_rms:
+                continue
+            h = {"yaw_deg": round(math.degrees(psi), 3), "T": [round(float(v), 3) for v in T], "osm_road_rms_m": round(rms, 2),
+                 "uturn_lat_lon": [round(v, 7) for v in en_to_ll(osm, *c)],
+                 "drive_bearing_deg": round((90.0 - math.degrees(math.atan2(u[1], u[0]))) % 360.0, 1)}
+            if br is not None:
+                h["bridge_lat_lon"] = [round(v, 7) for v in en_to_ll(osm, *(Rm @ br + T))]
+            hyps.append(h)
+    for k, h in enumerate(hyps, 1):
+        h["id"] = k
+    return hyps

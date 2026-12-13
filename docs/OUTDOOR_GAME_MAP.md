@@ -168,6 +168,7 @@ sessions below it. Fill in:
 | `landmark` | a feature the pipeline detects itself: `bridge`, `road_start` or `road_end` |
 | `lat`, `lon` | that landmark's WGS84 position (right-click it in Google Maps → copy coordinates) |
 | `drive_bearing_deg` | optional compass bearing you drove (0 = N, 90 = E); settles which way the map faces |
+| `hypothesis` | instead of the three fields above: the number of a placement listed in `QA_REPORT.md` |
 
 With an anchor the pipeline:
 - rotates the map so +X = east and +Y = north (CARLA's GNSS sensor assumes that frame)
@@ -177,6 +178,14 @@ With an anchor the pipeline:
 - checks the result with the gate `osm_road_fit_rms_m < 8`
 
 Without an anchor, `QA_REPORT.md` says **not geo-referenced** and explains how to enable it. The map is unchanged.
+
+**Easier option: pick a number.** On a divided street a U-turn can only happen at a crossover. The pipeline finds the
+U-turn in the raw FAST-LIO track and the crossovers between the two OSM carriageways, then lists every placement that
+fits: each OSM crossover × each travel direction with road-fit RMS < 8 m. For each one, `QA_REPORT.md` shows where the
+bridge would be. Paste those coordinates into Google Maps, see which matches the real bridge, and write
+`{"hypothesis": N}` to `<session>/geo_anchor.json`. On KAU this gives 3 options, all fitting OSM to under 2 m. The OSM
+data can't tell them apart: side-feature tests come out the same in both directions, and the east-end option lies
+outside the OSM extract.
 
 Output: `geo_reference.json` (status, origin lat/lon, yaw, PROJ string, road names, RMS).
 

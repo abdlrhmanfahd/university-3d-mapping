@@ -248,6 +248,15 @@ def write_qa_report(run_dir, run_name, meta, gates=None):
         else:
             lines += [f"- Not geo-referenced: {g.get('reason', g.get('status'))}",
                       "- To enable: put `geo_anchor.json` in the session folder (see docs/OUTDOOR_GAME_MAP.md#geo-reference)"]
+            if g.get("hypotheses"):
+                lines += ["", "| # | Drove (compass bearing) | U-turn at (lat, lon) | Bridge would be at (lat, lon) | OSM road RMS |",
+                          "|---|---|---|---|---|"]
+                for h in g["hypotheses"]:
+                    lines.append(f"| {h['id']} | {h['drive_bearing_deg']:.0f} deg | {h['uturn_lat_lon'][0]:.6f}, {h['uturn_lat_lon'][1]:.6f} | "
+                                 f"{', '.join(f'{v:.6f}' for v in h.get('bridge_lat_lon', [])) or '-'} | {h['osm_road_rms_m']} m |")
+                lines.append("")
+                lines.append("Check which bridge position matches the real bridge (paste it into Google Maps), then write "
+                             "`{\"hypothesis\": N}` to `<session>/geo_anchor.json`.")
     lines += ["", "## 5. CARLA package", f"- `{run_name}_CARLA_Package.zip` -> see docs/OUTDOOR_GAME_MAP.md#importing-into-carla", ""]
     p = os.path.join(run_dir, "QA_REPORT.md")
     with open(p, "w", encoding="utf-8") as f:
@@ -318,6 +327,7 @@ def run_game_pipeline(cloud_path, traj_path, run_dir, run_name, cfg, repo_dir, f
         print(f"[Stage 4] Camera frames for colour: {cam_src['images_index'] if cam_src else 'none found (neutral colours)'}")
         layout_json, _, st4 = run_stage_4_game(seg, traj_lvl, run_dir, cfg, clean_ply=clean, cam_src=cam_src)
         from pipeline.stages.s4_georef import run_georef
+        cfg.setdefault("_runtime", {})["traj_path"] = traj_path
         geo = run_georef(layout_json, run_dir, session_dir, cfg)
         print(f"[Stage 4] OSM geo-reference: {geo.get('status')}"
               + (f" -> origin {geo['origin_lat']:.6f},{geo['origin_lon']:.6f}, yaw {geo['yaw_deg']:.1f} deg, "
