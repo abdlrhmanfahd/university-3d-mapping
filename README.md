@@ -161,6 +161,10 @@ Or pass pre-decoded assets (`--cloud`, `--mat-pre`, `--images-dir`) or `--bag` d
 - **`KAU_Street_01.xodr`**: Sloped multi-lane OpenDRIVE `1.4` road network aligned to the exact Gaussian scene frame.
 - **`train_3dgut_remote.sh` & `run_carla_nurec.sh`**: Self-contained Runpod `nv-tlabs/3dgrut` trainer (with automatic GPU dynamic masking → `KAU_Street_01.usdz`) and CARLA NuRec replay launcher.
 
+| Real QCar2 camera vs trained 3DGUT render (same pose) | USDZ scene preview |
+| :---: | :---: |
+| ![Real vs 3DGUT](docs/images/nurec_real_vs_3dgut.jpg) | ![USDZ preview](docs/images/nurec_usdz_preview.jpg) |
+
 ### 10. Game-Ready Outdoor CARLA Map (`pipeline_game.py`) — one command, self-checking
 Turns the KAU street capture into a clean, drivable 360° **game-style CARLA map**. Geometry is measured from the LiDAR:
 road, curbs, buildings, the pedestrian bridge, trees and poles. Appearance comes from reusable PBR assets: palms, street lights,
@@ -197,6 +201,12 @@ python pipeline_game.py --session sessions\Campus_Street --run-name KAU_Campus_S
 | **Overview** | **Asset library** |
 | ![Game map overview](docs/images/game_overview.jpg) | ![Assets](docs/images/game_assets.jpg) |
 
+| Top-down (orthographic) | Measured layout (from LiDAR) |
+| :---: | :---: |
+| ![Top-down](docs/images/game_topdown.jpg) | ![Layout](docs/images/game_layout_preview.png) |
+| **LiDAR segmentation (Stage 3)** | **Before: old block-mesh builder (same street)** |
+| ![Segmentation](docs/images/game_segmentation_preview.jpg) | ![Before](docs/images/before_blocks_road_view.jpg) |
+
 **OSM × LiDAR fusion** (Al-Oloum Street, fit 1.59 m RMS). OSM gives position, names and one-way topology; LiDAR gives geometry. The opposite carriageway is measured by LiDAR (OSM had it 5.4 m off), with the stone-block separator between them:
 
 ![Map over OSM](docs/images/game_osm_overlay.png)
@@ -204,6 +214,12 @@ python pipeline_game.py --session sessions\Campus_Street --run-name KAU_Campus_S
 **Automatic realism check** — real QCar2 photo (left) vs the map rendered from the same pose (right); gate `reference_colour_dE` = 17.5 (< 30):
 
 ![Real vs render](docs/images/game_reference_compare.jpg)
+
+> **Known limitation ([LESSONS #39](docs/LESSONS_LEARNED.md)):** the camera–LiDAR alignment of this capture is not yet
+> verified. LiDAR points drawn over the photo don't line up (below), so camera colours and the score above are not
+> trustworthy until the automatic alignment gate is added.
+>
+> ![Camera-LiDAR reprojection check](docs/images/kau_camera_lidar_reprojection_check.jpg)
 
 ## Repository Structure
 
