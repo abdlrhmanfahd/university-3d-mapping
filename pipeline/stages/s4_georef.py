@@ -316,13 +316,14 @@ def render_osm_overlay(out_png, layout, osm, T, scale=3.0, margin=60.0):
             cv2.polylines(img, [q], True, (200, 150, 60), 1)
         elif "highway" in tg:
             cv2.polylines(img, [q], False, (150, 150, 150), 6 if tg.get("name:en") or tg.get("name") else 3)
-    hw = 0.5 * float(layout["road"]["mean_width_m"])
-    t_ = np.gradient(cl, axis=0)
-    t_ /= np.linalg.norm(t_, axis=1, keepdims=True) + 1e-9
-    n_ = np.column_stack([-t_[:, 1], t_[:, 0]])
-    poly = np.vstack([cl + n_ * hw, (cl - n_ * hw)[::-1]])
     ov = img.copy()
-    cv2.fillPoly(ov, [px(poly)], (60, 60, 60))
+    for rd, col in [(layout["road"], (60, 60, 60))] + [(r, (110, 60, 60)) for r in layout.get("roads_extra", [])]:
+        c_ = np.asarray(rd["centerline"])[:, :2] + T
+        hw = 0.5 * float(rd["mean_width_m"])
+        t_ = np.gradient(c_, axis=0)
+        t_ /= np.linalg.norm(t_, axis=1, keepdims=True) + 1e-9
+        n_ = np.column_stack([-t_[:, 1], t_[:, 0]])
+        cv2.fillPoly(ov, [px(np.vstack([c_ + n_ * hw, (c_ - n_ * hw)[::-1]]))], col)
     img = cv2.addWeighted(ov, 0.45, img, 0.55, 0)
     for o in layout["objects"]:
         if o["type"] == "building" and "footprint" in o:
@@ -334,7 +335,7 @@ def render_osm_overlay(out_png, layout, osm, T, scale=3.0, margin=60.0):
             box = [c + ax * a * o["length"] / 2 + pr * b * o["width"] / 2 for a, b in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
             cv2.polylines(img, [px(box)], True, (200, 0, 200), 2)
     for txt, y in (("OSM: grey roads, blue parking, green buildings", 22),
-                   ("MAP: dark road, orange LiDAR buildings, magenta bridge", 44)):
+                   ("MAP: dark = measured carriageway, dark blue = fused opposite carriageway, orange LiDAR buildings, magenta bridge", 44)):
         cv2.putText(img, txt, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 1, cv2.LINE_AA)
     cv2.imwrite(out_png, img)
 
@@ -378,6 +379,10 @@ def run_georef(layout_json, run_dir, session_dir, cfg):
                                        "_note": "derived; copy to the site folder as geo_anchor.json for future captures"}
             layout["geo"] = {k: info[k] for k in ("origin_lat", "origin_lon", "yaw_deg", "proj", "road_name_en", "road_name")}
             try:
+                info["fusion"] = fuse_carriageways(layout, osm, T, run_dir, (cfg.get("_runtime") or {}).get("traj_path"))
+            except Exception as e:
+                info["fusion_error"] = repr(e)
+            try:
                 render_osm_overlay(os.path.join(run_dir, "qa_osm_overlay.png"), layout, osm, T)
             except Exception as e:  # a QA picture must never break the run
                 info["overlay_error"] = str(e)
@@ -387,6 +392,7 @@ def run_georef(layout_json, run_dir, session_dir, cfg):
             layout["counts"].update({k: v for k, v in cnt.items()})
             with open(layout_json, "w", encoding="utf-8") as f:
                 json.dump(layout, f, indent=1)
+
     with open(out, "w", encoding="utf-8") as f:
         json.dump(info, f, indent=1, ensure_ascii=False, default=float)
     return info
@@ -479,3 +485,151 @@ def uturn_hypotheses(layout, osm, uturn, street_name=None, max_rms=8.0):
     for k, h in enumerate(hyps, 1):
         h["id"] = k
     return hyps
+
+
+# ------------------------------------------------------------------ OSM x LiDAR fusion: carriageways & lane directions
+
+def _road_frame(cl):
+    t_ = np.gradient(cl, axis=0)
+    t_ /= np.linalg.norm(t_, axis=1, keepdims=True) + 1e-9
+    return t_, np.column_stack([-t_[:, 1], t_[:, 0]])
+
+
+def fuse_carriageways(layout, osm, T, run_dir, mat_pre_path, lane_width_m=3.5):
+    """Who decides what (LESSONS #37):
+    * OSM decides topology: the measured carriageway's direction (oneway) and whether a parallel opposite carriageway
+      exists, and its name.
+    * LiDAR decides geometry: the opposite carriageway's edges are measured from ground / curb returns (OSM drew it
+      ~6 m off on KAU); the vehicle's own return leg, if any, must lie inside it.
+    * Fallback when LiDAR saw nothing: OSM offset with the measured carriageway's width, flagged source=osm_only."""
+    from pipeline.io_utils import load_ply
+    from pipeline.stages.s4_game_layout import make_road_surface_fn
+    road = layout["road"]
+    cl = np.asarray(road["centerline"], float)
+    cxy = cl[:, :2]
+    t_, n_ = _road_frame(cxy)
+    travel = cxy[-1] - cxy[0]
+    out = {}
+    # OSM ways of the same street near the measured road, with their oneway direction vs. our travel direction
+    name = road.get("name") or ""
+    same = [w for w in osm["ways"] if (w["tags"].get("name:en") or w["tags"].get("name")) == name and name]
+    tree = cKDTree(cxy)
+    best_own, best_other = None, None
+    for w in same:
+        P = _densify(w["xy"], 2.0) - T
+        d, j = tree.query(P)
+        k = (j > 2) & (j < len(cxy) - 3) & (d < 30)
+        if k.sum() < 5:
+            continue
+        lat = float(np.median(np.einsum("ij,ij->i", P[k] - cxy[j[k]], n_[j[k]])))
+        wdir = P[-1] - P[0]
+        same_dir = float(np.dot(wdir, travel)) > 0
+        rec = {"lat": lat, "oneway": w["tags"].get("oneway") in ("yes", "1", "true"), "same_dir": same_dir}
+        if abs(lat) < 4.0 and (best_own is None or abs(lat) < abs(best_own["lat"])):
+            best_own = rec
+        elif abs(lat) >= 4.0 and (best_other is None or abs(lat) < abs(best_other["lat"])):
+            best_other = rec
+    width = float(road["mean_width_m"])
+    if best_own and best_own["oneway"]:
+        road["oneway"] = True
+        road["lanes"] = int(max(1, round(width / lane_width_m)))
+        out["measured_oneway"] = True
+    if not (best_other and best_other["oneway"] and not best_other["same_dir"]):
+        return out
+    side = 1.0 if best_other["lat"] > 0 else -1.0
+    # LiDAR lateral profile on that side
+    xyz, _, _ = load_ply(os.path.join(run_dir, "clean_cloud.ply"))
+    psi = math.radians(layout["geo"]["yaw_deg"])
+    xy = xyz[:, :2] @ _rot(psi).T
+    hag = xyz[:, 2] - make_road_surface_fn(road)(xy)
+    d, j = tree.query(xy)
+    inside = (j > 3) & (j < len(cxy) - 4)
+    lat = side * np.einsum("ij,ij->i", xy - cxy[j], n_[j])
+    own_edge = float(np.median(np.asarray(road["left_width"] if side > 0 else road["right_width"])))
+    bins = np.arange(own_edge, own_edge + 30.0, 0.5)
+    ground, low = [], []
+    for b in bins:
+        m = inside & (lat >= b) & (lat < b + 0.5)
+        n = max(int(m.sum()), 1)
+        ground.append(float(np.sum(m & (hag > -0.4) & (hag < 0.2))) / n)
+        low.append(float(np.sum(m & (hag >= 0.2) & (hag < 1.5))) / n)
+    ground, low = np.array(ground), np.array(low)
+    # return-leg evidence (vehicle drove there): lateral offsets of the raw track away from the U-turn
+    track = None
+    ut = detect_uturn(mat_pre_path, os.path.join(run_dir, "origin_offset.json"))
+    if ut is not None:
+        from pipeline.io_utils import load_fastlio_mat_pre
+        m = load_fastlio_mat_pre(mat_pre_path)
+        o = json.load(open(os.path.join(run_dir, "origin_offset.json"), encoding="utf-8"))
+        p = (m["xyz"] @ np.asarray(o["rotation_matrix"]).T - np.asarray(o["offset_xyz"]))[:, :2] @ _rot(psi).T
+        apex = _rot(psi) @ ut[0]
+        dd, jj = tree.query(p)
+        lt = side * np.einsum("ij,ij->i", p - cxy[jj], n_[jj])
+        # only poses recorded before FAST-LIO broke (guard pass-1 window): later XY has drifted (LESSONS #37)
+        t_ok = o.get("slam_guard", {}).get("kept_time_s", [0, 1e9])[1]
+        sel = (lt > own_edge) & (np.linalg.norm(p - apex, axis=1) > 25.0) & (jj > 3) & (jj < len(cxy) - 4) & (m["t"] <= t_ok)
+        if sel.sum() > 20:
+            track = np.percentile(lt[sel], [10, 50, 90])
+    # separator: where our carriageway's ground ends (ground fraction < 0.15); a few low (0.2-1.5 m) returns there
+    # with an occlusion shadow behind them = a line of barrier blocks (user-confirmed stone blocks on KAU)
+    k0 = int(np.argmax(ground < 0.15)) if np.any(ground < 0.15) else 0
+    sep_from = float(bins[k0])
+    shadow = (ground[k0:k0 + 8] < 0.05).sum() >= 4
+    sep_low = float(np.max(low[max(0, k0 - 2):k0 + 4])) if len(low) else 0.0
+    sep_type = "barrier_blocks" if (shadow and sep_low > 0.03) else "curb"
+    sep_w = 0.8
+    inner = max(sep_from + sep_w, own_edge + sep_w)
+    if track is not None:
+        inner = max(inner, min(float(track[0]) - 1.5, inner + 2.0))
+    # far edge: the strongest curb/hedge band (low obstacles) after ground evidence, within 1.5x our width
+    far = None
+    start = max(inner + 3.0, float(track[2]) + 1.0 if track is not None else inner + 3.0)
+    lim = inner + 1.5 * width
+    seen, cand = False, []
+    for b, g, lo in zip(bins, ground, low):
+        if b < inner or b > lim:
+            continue
+        seen |= g > 0.15
+        if b >= start and seen and lo >= 0.12:
+            cand.append((lo, float(b)))
+    if cand:
+        # divided streets are near-symmetric: prefer the curb closest to (inner + our width); a strong band further
+        # out is usually the parking-lot edge (LESSONS #37)
+        expect = inner + width
+        far = max(cand, key=lambda c: c[0] * math.exp(-((c[1] - expect) / 3.0) ** 2))[1]
+        if not (0.6 * width <= far - inner <= 1.4 * width):
+            far = None
+    osm_center = abs(best_other["lat"])
+    if far is not None and far - inner > 3.0:
+        src, w2, c2 = "lidar_edges" + ("+return_track" if track is not None else ""), far - inner, 0.5 * (inner + far)
+    else:
+        src, w2 = ("lidar_inner+symmetric_width" if track is not None else "osm_only"), width
+        c2 = max(osm_center, inner + 0.5 * width)  # never overlap the measured carriageway
+    off = side * c2
+    ncl = [[round(float(p[0]), 3), round(float(p[1]), 3), round(float(z), 3)]
+           for p, z in zip(cxy + n_ * off, cl[:, 2])][::-1]  # reversed: the opposite direction of travel
+    half = 0.5 * w2
+    road["separator"] = {"side": "left" if side > 0 else "right", "type": sep_type,
+                         "from_m": round(sep_from, 2), "to_m": round(inner, 2)}
+    layout["roads_extra"] = [{"name": name, "oneway": True, "direction": "opposite", "source": src,
+                              "centerline": ncl, "left_width": [round(half, 3)] * len(ncl),
+                              "right_width": [round(half, 3)] * len(ncl), "mean_width_m": round(w2, 3),
+                              "lanes": int(max(1, round(w2 / lane_width_m))), "length_m": road.get("length_m")}]
+    # drop small props that would sit on the new carriageway (trees / shrubs / bollards / walls / piers)
+    band = (min(off - side * half, off + side * half), max(off - side * half, off + side * half))
+    keep = []
+    for o in layout["objects"]:
+        if o["type"] in ("tree", "shrub", "bollard", "wall", "barrier", "pier", "pole"):
+            dd, jj = tree.query(np.asarray(o["center"][:2]))
+            ll = float(np.dot(np.asarray(o["center"][:2]) - cxy[jj], n_[jj]))
+            if band[0] + 0.3 < ll < band[1] - 0.3 and 3 < jj < len(cxy) - 4:
+                continue
+        keep.append(o)
+    out.update({"separator": road["separator"], "opposite_carriageway": {"source": src, "center_offset_m": round(off, 2), "width_m": round(w2, 2),
+                                         "inner_edge_m": round(inner, 2), "far_edge_m": None if far is None else round(far, 2),
+                                         "osm_center_offset_m": round(best_other["lat"], 2),
+                                         "osm_error_m": round(abs(off - best_other["lat"]), 2),
+                                         "return_track_p10_50_90": None if track is None else [round(float(v), 2) for v in track],
+                                         "objects_removed": len(layout["objects"]) - len(keep)}})
+    layout["objects"] = keep
+    return out

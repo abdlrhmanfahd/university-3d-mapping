@@ -192,6 +192,22 @@ candidates are unverified hints, and the bridge's own coordinates remain the rel
 Output: `geo_reference.json` (status, origin lat/lon, yaw, PROJ string, road names, RMS, and a `site_anchor` at the bridge
 that later captures of the same street can reuse) and `qa_osm_overlay.png` (the map drawn over OSM).
 
+**OSM × LiDAR fusion: each source decides what it measures best**
+
+| Decision | Source | Why |
+| --- | --- | --- |
+| Position on Earth, orientation | anchor + OSM street | the QCar2 has no GPS |
+| Names (street, buildings) | OSM | LiDAR can't read signs |
+| One-way? Opposite carriageway exists? Direction | OSM tags (`oneway`, the parallel way of the same street) | topology, not geometry |
+| Edges, widths, heights, separator | LiDAR (cm accuracy) | OSM is hand-traced, often 2–10 m off: on KAU the opposite carriageway was 5.4 m off |
+| Opposite carriageway's inner edge | LiDAR separator band + the vehicle's own return track (poses before the SLAM failure) | the low LiDAR can't see behind the separator |
+| Opposite carriageway's far edge | LiDAR curb band nearest the symmetric width | the strongest band further out is the parking-lot edge |
+| Things the LiDAR never reached | OSM (context buildings) | out of sensor range |
+
+Result on KAU: the measured carriageway is one-way eastbound (3 × 3.9 m lanes). Stone-block separator at 5.9–6.7 m. The
+opposite carriageway (westbound, 3 × 3.57 m lanes) runs 6.7–17.4 m from our centre-line. Both are in the FBX and the
+`.xodr`.
+
 **KAU Al-Oloum Street:** anchored from the user-confirmed drive start (west end, southern carriageway, driving east toward
 the Faculty of Computing and IT). Road fit to OSM 1.59 m RMS, map rotated 7.8°. The site anchor for future captures is in
 [`sites/kau_al_oloum_street.geo_anchor.json`](sites/kau_al_oloum_street.geo_anchor.json).

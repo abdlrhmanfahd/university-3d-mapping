@@ -183,6 +183,12 @@ def qa_gates(run_dir, run_name, want_video=False):
             # OSM street lines are approximate (and a dual carriageway is drawn as two lines), so allow a few metres
             gate("osm_road_fit_rms_m", g.get("osm_road_rms_m"), "< 8 (map road vs OSM street, after anchoring)",
                  (g.get("osm_road_rms_m") or 99) < 8)
+            oc = (g.get("fusion") or {}).get("opposite_carriageway")
+            if oc:
+                lay_w = json.load(open(os.path.join(run_dir, "scene_layout.json"), encoding="utf-8"))["road"]["mean_width_m"]
+                r = oc["width_m"] / max(lay_w, 0.1)
+                gate("opposite_carriageway_width_ratio", round(r, 2), "0.6 .. 1.4 x measured carriageway (divided street)",
+                     0.6 <= r <= 1.4)
         elif g.get("status") == "failed":
             gate("osm_georef", g.get("reason"), "anchor resolves", False)
     rc = reference_compare(run_dir)
@@ -245,6 +251,15 @@ def write_qa_report(run_dir, run_name, meta, gates=None):
                       f"- Map origin: {g['origin_lat']:.7f}, {g['origin_lon']:.7f}; map rotated {g['yaw_deg']:.1f} deg so +X = east",
                       f"- OSM road fit RMS {g.get('osm_road_rms_m')} m; OSM context buildings added: {g.get('osm_buildings_added', 0)}",
                       f"- OpenDRIVE geoReference: `{g.get('proj')}`"]
+            fu = g.get("fusion") or {}
+            if fu:
+                lines.append(f"- OSM x LiDAR fusion: measured carriageway one-way={fu.get('measured_oneway', False)}; "
+                             f"separator {fu.get('separator', {}).get('type')} at {fu.get('separator', {}).get('from_m')}-"
+                             f"{fu.get('separator', {}).get('to_m')} m")
+                oc = fu.get("opposite_carriageway")
+                if oc:
+                    lines.append(f"- Opposite carriageway ({oc['source']}): centre {oc['center_offset_m']} m, width {oc['width_m']} m; "
+                                 f"OSM had it at {oc['osm_center_offset_m']} m (OSM error {oc['osm_error_m']} m, corrected by LiDAR)")
         else:
             lines += [f"- Not geo-referenced: {g.get('reason', g.get('status'))}",
                       "- To enable: put `geo_anchor.json` in the session folder (see docs/OUTDOOR_GAME_MAP.md#geo-reference)"]

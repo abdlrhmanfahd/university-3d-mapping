@@ -88,7 +88,9 @@ def make_road_xml(rid, name, p0, p1, z0, z1, pred_id, succ_id, lane_w, n_right, 
     right_xml = "        <right>\n" + "\n".join(right_lanes) + "\n        </right>\n"
 
     center_mark = "broken" if (n_left > 0 and n_right > 0) else "none"
-    lane_offset = (lane_w * 0.5) if (n_left == 0 and n_right == 1) else 0.0
+    # one-way carriageway: all lanes on the right of the reference line, so shift the reference line left by half
+    # the carriageway width to keep the lanes centred on the modelled asphalt
+    lane_offset = (lane_w * n_right * 0.5) if n_left == 0 else 0.0
 
     return f"""  <road name="{name}" length="{length:.4f}" id="{rid}" junction="-1">
 {link_block}
@@ -115,36 +117,8 @@ def make_road_xml(rid, name, p0, p1, z0, z1, pred_id, succ_id, lane_w, n_right, 
   </road>""", length
 
 
-def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg, layout_json=None):
-    """Generate validated OpenDRIVE 1.4 (.xodr) with UE4 Y-flip matching CARLA FBX coordinates."""
-    ocfg = cfg.get("opendrive", {})
-    lane_w = float(ocfg.get("lane_width", 3.5))
-    n_right = int(ocfg.get("num_lanes_right", 1))
-    n_left = int(ocfg.get("num_lanes_left", 1))
-    min_seg = float(ocfg.get("min_segment_length", 4.0))
-    max_err = float(ocfg.get("simplify_max_error", 0.45))
-
-    layout_cl = None
-    geo = None
-    if layout_json and os.path.exists(layout_json):
-        # Game mode: the modelled road centre-line (smoothed, U-turn-free, with measured heights) and its
-        # measured width drive the lanes, so CARLA's waypoints sit exactly on the modelled asphalt.
-        import json as _json
-        with open(layout_json, "r", encoding="utf-8") as f:
-            lay = _json.load(f)
-        layout_cl = np.asarray(lay["road"]["centerline"], dtype=np.float64)
-        geo = lay.get("geo")
-        lanes = max(1, n_right) + max(1, n_left)
-        lane_w = round(float(lay["road"]["mean_width_m"]) / lanes, 2)
-        raw_xy = layout_cl[:, :2]
-    elif trajectory_leveled_csv and os.path.exists(trajectory_leveled_csv):
-        tr = load_trajectory_csv(trajectory_leveled_csv)
-        raw_xy = tr["xyz"][:, :2]
-    else:
-        print("[Stage 5] No trajectory CSV provided -> auto-extracting centerline from ground_road.ply")
-        raw_xyz = extract_centerline_from_ground(seg_outputs["ground_road"], step=float(ocfg.get("centerline_step", 2.0)))
-        raw_xy = raw_xyz[:, :2]
-
+def _segments_xml(raw_xy, layout_cl, seg_outputs, run_name, geo, tag, first_id, n_right, n_left, lane_w, min_seg, max_err):
+    """Simplify one centre-line into linked straight OpenDRIVE roads (Y flipped for CARLA/UE4)."""
     # Flip Y to match CARLA/UE4 left-handed OpenDRIVE frame (-Y in FBX export)
     carla_xy = np.column_stack([raw_xy[:, 0], -raw_xy[:, 1]])
     simp = rdp_simplify(carla_xy, max_err)
@@ -175,19 +149,76 @@ def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg, lay
     total_len = 0.0
     n_seg = len(nodes) - 1
     for i in range(n_seg):
-        rid = i + 1
-        pred_id = i if i > 0 else None
-        succ_id = (i + 2) if i < n_seg - 1 else None
+        rid = first_id + i
+        pred_id = rid - 1 if i > 0 else None
+        succ_id = rid + 1 if i < n_seg - 1 else None
         from xml.sax.saxutils import quoteattr
         base_name = (geo or {}).get("road_name_en") or run_name
         r_xml, seg_len = make_road_xml(
-            rid, quoteattr(f"{base_name} Seg{rid}")[1:-1],
+            rid, quoteattr(f"{base_name}{tag} Seg{i + 1}")[1:-1],
             nodes[i], nodes[i + 1],
             float(node_zs[i]), float(node_zs[i + 1]),
             pred_id, succ_id, lane_w, n_right, n_left,
         )
         roads_xml.append(r_xml)
         total_len += seg_len
+    return roads_xml, total_len, nodes
+
+
+def run_stage_5(trajectory_leveled_csv, seg_outputs, run_dir, run_name, cfg, layout_json=None):
+    """Generate validated OpenDRIVE 1.4 (.xodr) with UE4 Y-flip matching CARLA FBX coordinates."""
+    ocfg = cfg.get("opendrive", {})
+    lane_w = float(ocfg.get("lane_width", 3.5))
+    n_right = int(ocfg.get("num_lanes_right", 1))
+    n_left = int(ocfg.get("num_lanes_left", 1))
+    min_seg = float(ocfg.get("min_segment_length", 4.0))
+    max_err = float(ocfg.get("simplify_max_error", 0.45))
+
+    layout_cl = None
+    geo = None
+    lay = {}
+    if layout_json and os.path.exists(layout_json):
+        # Game mode: the modelled road centre-line (smoothed, U-turn-free, with measured heights) and its
+        # measured width drive the lanes, so CARLA's waypoints sit exactly on the modelled asphalt.
+        import json as _json
+        with open(layout_json, "r", encoding="utf-8") as f:
+            lay = _json.load(f)
+        layout_cl = np.asarray(lay["road"]["centerline"], dtype=np.float64)
+        geo = lay.get("geo")
+        lanes = max(1, n_right) + max(1, n_left)
+        lane_w = round(float(lay["road"]["mean_width_m"]) / lanes, 2)
+        raw_xy = layout_cl[:, :2]
+    elif trajectory_leveled_csv and os.path.exists(trajectory_leveled_csv):
+        tr = load_trajectory_csv(trajectory_leveled_csv)
+        raw_xy = tr["xyz"][:, :2]
+    else:
+        print("[Stage 5] No trajectory CSV provided -> auto-extracting centerline from ground_road.ply")
+        raw_xyz = extract_centerline_from_ground(seg_outputs["ground_road"], step=float(ocfg.get("centerline_step", 2.0)))
+        raw_xy = raw_xyz[:, :2]
+
+    roads_xml = []
+    total_len = 0.0
+    oneway = bool(lay.get("road", {}).get("oneway")) if layout_cl is not None else False
+    if oneway:
+        n_r_main, n_l_main = int(lay["road"].get("lanes", 2)), 0
+        lane_w = round(float(lay["road"]["mean_width_m"]) / n_r_main, 2)
+    else:
+        n_r_main, n_l_main = n_right, n_left
+    road_specs = [(raw_xy, layout_cl, n_r_main, n_l_main, lane_w, "")]
+    if layout_cl is not None:
+        for k, rx in enumerate(lay.get("roads_extra", [])):
+            xcl = np.asarray(rx["centerline"], dtype=np.float64)
+            nl = int(rx.get("lanes", 2))
+            road_specs.append((xcl[:, :2], xcl, nl, 0, round(float(rx["mean_width_m"]) / nl, 2), f" Opp{k + 1}"))
+    next_id = 1
+    for raw_xy_k, zcl_k, n_r, n_l, lw_k, tag in road_specs:
+        xml_k, len_k, nodes = _segments_xml(raw_xy_k, zcl_k, seg_outputs, run_name, geo, tag, next_id, n_r, n_l, lw_k,
+                                            min_seg, max_err)
+        roads_xml += xml_k
+        total_len += len_k
+        next_id += len(xml_k)
+        all_nodes = nodes if next_id == len(xml_k) + 1 else np.vstack([all_nodes, nodes])
+    nodes = all_nodes
 
     north = float(nodes[:, 1].max() + 20.0)
     south = float(nodes[:, 1].min() - 20.0)

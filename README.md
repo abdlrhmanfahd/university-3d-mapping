@@ -197,7 +197,7 @@ python pipeline_game.py --session sessions\Campus_Street --run-name KAU_Campus_S
 | **Overview** | **Asset library** |
 | ![Game map overview](docs/images/game_overview.jpg) | ![Assets](docs/images/game_assets.jpg) |
 
-**Geo-referenced on OpenStreetMap** (Al-Oloum Street, fit 1.59 m RMS; the generated map drawn over OSM):
+**OSM × LiDAR fusion** (Al-Oloum Street, fit 1.59 m RMS). OSM gives position, names and one-way topology; LiDAR gives geometry. The opposite carriageway is measured by LiDAR (OSM had it 5.4 m off), with the stone-block separator between them:
 
 ![Map over OSM](docs/images/game_osm_overlay.png)
 

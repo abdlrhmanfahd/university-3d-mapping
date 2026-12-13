@@ -226,8 +226,11 @@ def measured_material(base_name, tex, rgb255, kind, **kw):
     return pbr_material(f"{base_name}_{q[0]:02d}{q[1]:02d}{q[2]:02d}", tex, tint=tuple(float(x) for x in tint), **kw)
 
 
-def build_road(L, rs, C):
-    road = L["road"]
+def build_road(L, rs, C, road=None, tag="", sides=(1, -1)):
+    """One carriageway. `sides`: which edges get curb + sidewalk (+1 left, -1 right); a carriageway bordered by a
+    separator / the opposite carriageway gets none on that side."""
+    main = road is None
+    road = road or L["road"]
     cl = np.asarray(road["centerline"], dtype=np.float64)
     c, t, n, s = frame_along(cl)
     lw, rw = np.asarray(road["left_width"]), np.asarray(road["right_width"])
@@ -237,6 +240,8 @@ def build_road(L, rs, C):
     yellow = pbr_material("M_Marking_Yellow", "marking_paint", tint=(0.95, 0.72, 0.1))
     pal = L.get("palette") or {}
     measured = "markings" in L  # layouts from s4_appearance carry measured style; older layouts keep the defaults
+    if not main:
+        measured = True  # fused carriageways: only paint the LiDAR measured on this carriageway (none -> no lines)
     if measured:
         curb = measured_material("M_Curb", "concrete", pal.get("curb"), "curb")
         pav = measured_material("M_Sidewalk", "concrete", pal.get("sidewalk"), "sidewalk", normal_strength=1.0)
@@ -256,7 +261,7 @@ def build_road(L, rs, C):
             row.append((p[0], p[1], z[i] + crown))
         rows.append(row)
     u = [f * 3.0 / 4.0 for f in fr]
-    strip_mesh("Road_Road", rows, u, list(s / 4.0), asphalt, C["road"])
+    strip_mesh(f"Road_Road{tag}", rows, u, list(s / 4.0), asphalt, C["road"])
 
     # Markings (raised 1 cm): solid yellow edge lines 0.35 m inside each edge, white dashed centre (3 m / 6 m)
     def line_strip(name, offs_fn, width, mat, dash=None):
@@ -283,7 +288,7 @@ def build_road(L, rs, C):
 
     if measured:
         # only paint the LiDAR found (retro-reflective bands); faded paint -> blended toward the asphalt
-        for k, mk in enumerate(L.get("markings", [])):
+        for k, mk in enumerate(L.get("markings", []) if main else []):
             strength = float(np.clip((mk.get("intensity_ratio", 2.0) - 1.4) / 1.2, 0.15, 1.0))
             g = 0.30 + 0.62 * strength
             mat = pbr_material(f"M_Marking_{int(strength * 100):03d}", "marking_paint", tint=(g / 0.92,) * 3)
@@ -298,7 +303,9 @@ def build_road(L, rs, C):
     # Curbs + sidewalks on both sides (gaps where a bridge pier stands on the sidewalk are fine)
     sw = float(L["sidewalk"]["width_m"])
     ch = float(L["sidewalk"]["curb_height_m"])
-    for side, wv, tag in ((1, lw, "L"), (-1, rw, "R")):
+    for side, wv, stag in ((1, lw, "L"), (-1, rw, "R")):
+        if side not in sides:
+            continue
         crow, srow = [], []
         for i in range(len(c)):
             e = c[i] + n[i] * side * wv[i]
@@ -311,8 +318,8 @@ def build_road(L, rs, C):
         if side == -1:  # keep outward-facing winding
             crow = [r[::-1] for r in crow]
             srow = [r[::-1] for r in srow]
-        strip_mesh(f"Road_Curb_{tag}", crow, [0.0, 0.08, 0.2], list(s / 2.0), curb, C["road"])
-        strip_mesh(f"Road_Sidewalk_{tag}", srow, [0.0, sw / 2.0, sw / 2.0 + 0.1], list(s / 2.0), pav, C["road"])
+        strip_mesh(f"Road_Curb_{stag}{tag}", crow, [0.0, 0.08, 0.2], list(s / 2.0), curb, C["road"])
+        strip_mesh(f"Road_Sidewalk_{stag}{tag}", srow, [0.0, sw / 2.0, sw / 2.0 + 0.1], list(s / 2.0), pav, C["road"])
     return c, n, s, lw, rw
 
 
@@ -675,7 +682,38 @@ def build_stair_towers(L, rs, C):
     return n_t
 
 
-def add_synthetic_lights(proto, rs, c, n, s, lw, rw, pole_xy, C, spacing=32.0):
+def build_separator(L, rs, C, c, n, s, lw, rw, block_proto):
+    """Measured separator between the carriageways: asphalt gap fill + a line of concrete blocks (KAU: stone blocks,
+    user-confirmed) or a curb strip, at the lateral band s4_georef measured."""
+    sep = L["road"].get("separator")
+    if not sep:
+        return 0
+    side = 1 if sep.get("side") == "left" else -1
+    a, b = float(sep["from_m"]), float(sep["to_m"])
+    z = np.asarray(L["road"]["centerline"])[:, 2]
+    asphalt = pbr_material("M_Asphalt", "asphalt", normal_strength=0.8)
+    rows = []
+    for i in range(len(c)):
+        e = (lw[i] if side > 0 else rw[i])
+        row = [c[i] + n[i] * side * min(e, a), c[i] + n[i] * side * b]
+        rows.append([(p[0], p[1], z[i] + 0.001) for p in row] if side < 0 else [(p[0], p[1], z[i] + 0.001) for p in row[::-1]])
+    strip_mesh("Road_Separator_Gap", rows, [0.0, (b - a) / 4.0], list(s / 4.0), asphalt, C["road"])
+    if sep.get("type") != "barrier_blocks" or block_proto is None:
+        return 0
+    mid = 0.5 * (a + b)
+    n_b, nxt = 0, 1.0
+    for i in range(len(c) - 1):
+        if s[i] < nxt:
+            continue
+        p = c[i] + n[i] * side * mid
+        d = c[min(i + 1, len(c) - 1)] - c[i]
+        instance(block_proto, f"Barrier_Separator_{n_b:03d}", (p[0], p[1], rs.z(*p)), math.atan2(d[1], d[0]), 1.0, C["props"])
+        n_b += 1
+        nxt = s[i] + 3.05
+    return n_b
+
+
+def add_synthetic_lights(proto, rs, c, n, s, lw, rw, pole_xy, C, spacing=32.0, sides=(1, -1)):
     """Street lights every `spacing` m on alternating sidewalks where LiDAR found none nearby."""
     added = 0
     side = 1
@@ -685,6 +723,8 @@ def add_synthetic_lights(proto, rs, c, n, s, lw, rw, pole_xy, C, spacing=32.0):
             continue
         nxt += spacing / 2
         side *= -1
+        if side not in sides:
+            side = sides[0]
         off = (lw[i] if side > 0 else rw[i]) + 0.3 + 0.6
         p = c[i] + n[i] * side * off
         if any(math.dist(p, q) < 14.0 for q in pole_xy):
@@ -743,7 +783,12 @@ def main():
 
     rs = RoadSurface(L["road"]["centerline"])
     road_half = 0.5 * float(L["road"]["mean_width_m"])
-    c, n, s, lw, rw = build_road(L, rs, C)
+    sep = L["road"].get("separator")
+    main_sides = (1, -1) if not sep else ((-1,) if sep.get("side") == "left" else (1,))
+    c, n, s, lw, rw = build_road(L, rs, C, sides=main_sides)
+    for k, rx in enumerate(L.get("roads_extra", [])):
+        # opposite carriageway (reversed centre-line): the main carriageway is on its separator side
+        build_road(L, rs, C, road=rx, tag=f"_Opp{k + 1}", sides=main_sides)
 
     pts = [p[:2] for p in L["road"]["centerline"]] + [o["center"][:2] for o in L["objects"]]
     P = np.asarray(pts)
@@ -754,7 +799,8 @@ def main():
 
     protos, pole_xy, cnt = build_objects(L, rs, C, rng, road_half)
     cnt["stair_towers"] = build_stair_towers(L, rs, C)
-    cnt["auto_lights"] = add_synthetic_lights(protos["street_light"], rs, c, n, s, lw, rw, pole_xy, C)
+    cnt["separator_blocks"] = build_separator(L, rs, C, c, n, s, lw, rw, protos.get("jersey_barrier"))
+    cnt["auto_lights"] = add_synthetic_lights(protos["street_light"], rs, c, n, s, lw, rw, pole_xy, C, sides=main_sides)
     print("BUILD_COUNTS", json.dumps(cnt))
     with open(a.out_prefix + "_build.json", "w", encoding="utf-8") as f:
         json.dump({"counts": cnt}, f, indent=2)
