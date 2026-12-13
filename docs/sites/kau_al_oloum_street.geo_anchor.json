@@ -1,0 +1,6 @@
+{
+  "landmark": "bridge",
+  "lat": 21.4970366,
+  "lon": 39.2451029,
+  "_note": "KAU Al-Oloum Street site anchor (arch footbridge), derived from the user-confirmed drive start of campus_street1_20261205 (2026-12-13). Copy to a capture's session folder as geo_anchor.json; add drive_bearing_deg (compass direction driven) for each new capture."
+}

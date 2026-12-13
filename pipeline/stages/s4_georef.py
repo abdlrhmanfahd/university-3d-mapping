@@ -9,7 +9,7 @@ What code can and cannot do here (see docs/LESSONS_LEARNED.md #33):
 So the pipeline needs ONE human input per site, written once and reused for every later capture of that street:
 `geo_anchor.json` in the session folder (or any parent folder up to the drive root, or `georef.anchor` in the config):
 
-    {"landmark": "bridge",            # a feature the pipeline detects itself: bridge | road_start | road_end
+    {"landmark": "bridge",            # bridge | road_start | road_end | drive_start (first pose of this recording)
      "lat": 21.49712, "lon": 39.24611, # its WGS84 position (e.g. right-click it in Google Maps)
      "drive_bearing_deg": 75}           # optional: compass bearing you drove (0 = north, 90 = east)
 
@@ -95,8 +95,12 @@ def _densify(P, step=1.0):
     return np.array(out)
 
 
-def landmark_xy(layout, name):
+def landmark_xy(layout, name, run_dir=None):
     cl = np.asarray(layout["road"]["centerline"])[:, :2]
+    if name == "drive_start" and run_dir:
+        # first pose of the recording (before the road model trims its ends): capture-specific, see site_anchor
+        tr = np.loadtxt(os.path.join(run_dir, "trajectory_leveled.csv"), delimiter=",", skiprows=1)
+        return tr[0, 1:3]
     if name == "road_start":
         return cl[0]
     if name == "road_end":
@@ -147,8 +151,33 @@ def rotate_reference_views(path, psi):
         json.dump(refs, f, indent=1)
 
 
-def _street_near(osm, pt, radius=80.0):
-    """Named road (or any highway) with the most geometry near pt; returns (name_en, name, densified points)."""
+def _street_near(osm, pt, radius=80.0, bearing_deg=None):
+    """Road near pt: with a travel bearing, the one whose local direction best matches it (an anchor on a junction
+    touches several roads: LESSONS #36); otherwise the one with the most geometry nearby."""
+    if bearing_deg is not None:
+        want = math.radians(90.0 - float(bearing_deg))
+        best, best_cost = None, 1e9
+        groups = {}
+        for w in osm["ways"]:
+            tg = w["tags"]
+            if "highway" not in tg or tg.get("highway") in ("footway", "path", "steps", "cycleway", "service"):
+                continue
+            groups.setdefault(tg.get("name:en") or tg.get("name") or f"_{id(w)}", []).append(w)
+        for key, ws in groups.items():
+            P = np.vstack([_densify(w["xy"]) for w in ws])
+            near = P[np.linalg.norm(P - pt, axis=1) < max(radius, 150.0)]
+            if len(near) < 10 or np.min(np.linalg.norm(P - pt, axis=1)) > radius:
+                continue
+            ev, evec = np.linalg.eigh(np.cov((near - near.mean(0)).T))
+            ang = math.atan2(evec[1, -1], evec[0, -1])
+            dev = abs(math.atan2(math.sin(2 * (ang - want)), math.cos(2 * (ang - want)))) / 2  # direction mod 180
+            cost = dev + (0.0 if not key.startswith("_") else 0.05)
+            if cost < best_cost:
+                best, best_cost = (key, ws, P), cost
+        if best is not None:
+            key, ws, P = best
+            tg = ws[0]["tags"]
+            return {"name_en": tg.get("name:en") or tg.get("name") or "", "name": tg.get("name") or "", "pts": P}
     best, best_n = None, 0
     groups = {}
     for w in osm["ways"]:
@@ -169,7 +198,7 @@ def _street_near(osm, pt, radius=80.0):
     return {"name_en": t.get("name:en") or t.get("name") or "", "name": t.get("name") or "", "pts": P}
 
 
-def georeference(layout, osm, anchor, cfg=None):
+def georeference(layout, osm, anchor, cfg=None, run_dir=None):
     """Return (info, psi, T) where map_EN = R(psi) @ local + T, or info with status != 'anchored'."""
     info = {"osm": True}
     if not anchor:
@@ -177,17 +206,17 @@ def georeference(layout, osm, anchor, cfg=None):
                      "reason": "no geo_anchor.json: along-street position is ambiguous without GPS (LESSONS #33)"})
         return info, None, None
     lm = anchor.get("landmark", "bridge")
-    lx = landmark_xy(layout, lm)
+    lx = landmark_xy(layout, lm, run_dir)
     if lx is None:
         info.update({"status": "failed", "reason": f"landmark '{lm}' not detected in this capture"})
         return info, None, None
     a_en = ll_to_en(osm, float(anchor["lat"]), float(anchor["lon"]))
-    st = _street_near(osm, a_en)
+    st = _street_near(osm, a_en, bearing_deg=anchor.get("drive_bearing_deg"))
     if st is None:
         info.update({"status": "failed", "reason": "no OSM road within 80 m of the anchor"})
         return info, None, None
     # street direction near the anchor (PCA)
-    P = st["pts"][np.linalg.norm(st["pts"] - a_en, axis=1) < 150.0]
+    P = st["pts"][np.linalg.norm(st["pts"] - a_en, axis=1) < 200.0]
     ev, evec = np.linalg.eigh(np.cov((P - P.mean(0)).T))
     phi = math.atan2(evec[1, -1], evec[0, -1])
     cl = np.asarray(layout["road"]["centerline"])[:, :2]
@@ -266,6 +295,50 @@ def add_osm_names_and_context(layout, osm, T, road_name_en, max_dist=120.0):
     return {"osm_buildings_added": added, "lidar_buildings_named": named}
 
 
+def render_osm_overlay(out_png, layout, osm, T, scale=3.0, margin=60.0):
+    """Top-down check image: OSM (grey roads, blue parking, green buildings) under the geo-referenced map (dark road,
+    orange LiDAR buildings, magenta bridge, red drive start)."""
+    import cv2
+    cl = np.asarray(layout["road"]["centerline"])[:, :2] + T
+    lo, hi = cl.min(0) - margin, cl.max(0) + margin
+    W, H = int((hi[0] - lo[0]) * scale), int((hi[1] - lo[1]) * scale)
+    img = np.full((H, W, 3), 245, np.uint8)
+
+    def px(P):
+        P = np.asarray(P, float)
+        return np.column_stack([(P[:, 0] - lo[0]) * scale, H - (P[:, 1] - lo[1]) * scale]).astype(np.int32)
+
+    for w in osm["ways"]:
+        tg, q = w["tags"], px(w["xy"])
+        if "building" in tg:
+            cv2.polylines(img, [q], True, (90, 170, 90), 2)
+        elif tg.get("amenity") == "parking":
+            cv2.polylines(img, [q], True, (200, 150, 60), 1)
+        elif "highway" in tg:
+            cv2.polylines(img, [q], False, (150, 150, 150), 6 if tg.get("name:en") or tg.get("name") else 3)
+    hw = 0.5 * float(layout["road"]["mean_width_m"])
+    t_ = np.gradient(cl, axis=0)
+    t_ /= np.linalg.norm(t_, axis=1, keepdims=True) + 1e-9
+    n_ = np.column_stack([-t_[:, 1], t_[:, 0]])
+    poly = np.vstack([cl + n_ * hw, (cl - n_ * hw)[::-1]])
+    ov = img.copy()
+    cv2.fillPoly(ov, [px(poly)], (60, 60, 60))
+    img = cv2.addWeighted(ov, 0.45, img, 0.55, 0)
+    for o in layout["objects"]:
+        if o["type"] == "building" and "footprint" in o:
+            col = (90, 170, 90) if o.get("source") == "osm" else (40, 120, 230)
+            cv2.polylines(img, [px(np.asarray(o["footprint"])[:, :2] + T)], True, col, 2)
+        elif o["type"] == "overhead":
+            c, ax = np.asarray(o["center"][:2]) + T, np.asarray(o["axis"][:2])
+            pr = np.array([-ax[1], ax[0]])
+            box = [c + ax * a * o["length"] / 2 + pr * b * o["width"] / 2 for a, b in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+            cv2.polylines(img, [px(box)], True, (200, 0, 200), 2)
+    for txt, y in (("OSM: grey roads, blue parking, green buildings", 22),
+                   ("MAP: dark road, orange LiDAR buildings, magenta bridge", 44)):
+        cv2.putText(img, txt, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 1, cv2.LINE_AA)
+    cv2.imwrite(out_png, img)
+
+
 def run_georef(layout_json, run_dir, session_dir, cfg):
     """Stage-4 hook: geo-reference the saved layout in place. Writes geo_reference.json; returns the info dict."""
     osm_path = find_osm(session_dir)
@@ -285,7 +358,7 @@ def run_georef(layout_json, run_dir, session_dir, cfg):
                 lat_c, lon_c = h["bridge_lat_lon"] if "bridge_lat_lon" in h else h["uturn_lat_lon"]
                 anchor = {"landmark": "bridge" if "bridge_lat_lon" in h else "road_end", "lat": lat_c, "lon": lon_c,
                           "drive_bearing_deg": h["drive_bearing_deg"], "from_hypothesis": h["id"]}
-        info, psi, T = georeference(layout, osm, anchor, cfg)
+        info, psi, T = georeference(layout, osm, anchor, cfg, run_dir)
         if info["status"] != "anchored" and hyps:
             info["hypotheses"] = hyps
             info["reason"] = (info.get("reason", "") + f"; {len(hyps)} placements fit the U-turn + OSM crossovers: "
@@ -297,7 +370,17 @@ def run_georef(layout_json, run_dir, session_dir, cfg):
             rotate_layout(layout, psi)
             rotate_reference_views(os.path.join(run_dir, "reference_views.json"), psi)
             info.update(add_osm_names_and_context(layout, osm, T, info["road_name_en"]))
+            # a site-level anchor (fixed landmark, not this recording's start) that later captures can reuse
+            br = landmark_xy(layout, "bridge")  # layout is already in the ENU map frame here
+            if br is not None:
+                lat_b, lon_b = en_to_ll(osm, *(np.asarray(br) + T))
+                info["site_anchor"] = {"landmark": "bridge", "lat": round(lat_b, 7), "lon": round(lon_b, 7),
+                                       "_note": "derived; copy to the site folder as geo_anchor.json for future captures"}
             layout["geo"] = {k: info[k] for k in ("origin_lat", "origin_lon", "yaw_deg", "proj", "road_name_en", "road_name")}
+            try:
+                render_osm_overlay(os.path.join(run_dir, "qa_osm_overlay.png"), layout, osm, T)
+            except Exception as e:  # a QA picture must never break the run
+                info["overlay_error"] = str(e)
             cnt = {}
             for o in layout["objects"]:
                 cnt[o["type"]] = cnt.get(o["type"], 0) + 1

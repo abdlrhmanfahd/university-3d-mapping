@@ -165,7 +165,7 @@ sessions below it. Fill in:
 
 | Field | Meaning |
 | --- | --- |
-| `landmark` | a feature the pipeline detects itself: `bridge`, `road_start` or `road_end` |
+| `landmark` | `bridge`, `road_start`, `road_end` (detected by the pipeline) or `drive_start` (first pose of this recording: easiest, "where did you start?") |
 | `lat`, `lon` | that landmark's WGS84 position (right-click it in Google Maps → copy coordinates) |
 | `drive_bearing_deg` | optional compass bearing you drove (0 = N, 90 = E); settles which way the map faces |
 | `hypothesis` | instead of the three fields above: the number of a placement listed in `QA_REPORT.md` |
@@ -189,7 +189,12 @@ outside the OSM extract.
 On KAU none of the 3 was right: the crossover the QCar used is missing from OSM (LESSONS #35). So the
 candidates are unverified hints, and the bridge's own coordinates remain the reliable input.
 
-Output: `geo_reference.json` (status, origin lat/lon, yaw, PROJ string, road names, RMS).
+Output: `geo_reference.json` (status, origin lat/lon, yaw, PROJ string, road names, RMS, and a `site_anchor` at the bridge
+that later captures of the same street can reuse) and `qa_osm_overlay.png` (the map drawn over OSM).
+
+**KAU Al-Oloum Street:** anchored from the user-confirmed drive start (west end, southern carriageway, driving east toward
+the Faculty of Computing and IT). Road fit to OSM 1.59 m RMS, map rotated 7.8°. The site anchor for future captures is in
+[`sites/kau_al_oloum_street.geo_anchor.json`](sites/kau_al_oloum_street.geo_anchor.json).
 
 ## 6. Scene builder (`blender_game_builder.py`)
 

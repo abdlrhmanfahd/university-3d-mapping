@@ -197,6 +197,10 @@ python pipeline_game.py --session sessions\Campus_Street --run-name KAU_Campus_S
 | **Overview** | **Asset library** |
 | ![Game map overview](docs/images/game_overview.jpg) | ![Assets](docs/images/game_assets.jpg) |
 
+**Geo-referenced on OpenStreetMap** (Al-Oloum Street, fit 1.59 m RMS; the generated map drawn over OSM):
+
+![Map over OSM](docs/images/game_osm_overlay.png)
+
 **Automatic realism check** — real QCar2 photo (left) vs the map rendered from the same pose (right); gate `reference_colour_dE` = 17.5 (< 30):
 
 ![Real vs render](docs/images/game_reference_compare.jpg)
