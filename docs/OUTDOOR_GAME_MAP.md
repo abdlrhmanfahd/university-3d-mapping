@@ -179,13 +179,15 @@ With an anchor the pipeline:
 
 Without an anchor, `QA_REPORT.md` says **not geo-referenced** and explains how to enable it. The map is unchanged.
 
-**Easier option: pick a number.** On a divided street a U-turn can only happen at a crossover. The pipeline finds the
+**Shortcut, when OSM is complete enough: pick a number.** On a divided street a U-turn can only happen at a crossover. The pipeline finds the
 U-turn in the raw FAST-LIO track and the crossovers between the two OSM carriageways, then lists every placement that
 fits: each OSM crossover × each travel direction with road-fit RMS < 8 m. For each one, `QA_REPORT.md` shows where the
 bridge would be. Paste those coordinates into Google Maps, see which matches the real bridge, and write
 `{"hypothesis": N}` to `<session>/geo_anchor.json`. On KAU this gives 3 options, all fitting OSM to under 2 m. The OSM
 data can't tell them apart: side-feature tests come out the same in both directions, and the east-end option lies
 outside the OSM extract.
+On KAU none of the 3 was right: the crossover the QCar used is missing from OSM (LESSONS #35). So the
+candidates are unverified hints, and the bridge's own coordinates remain the reliable input.
 
 Output: `geo_reference.json` (status, origin lat/lon, yaw, PROJ string, road names, RMS).
 

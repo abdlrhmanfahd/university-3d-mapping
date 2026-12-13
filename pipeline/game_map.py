@@ -255,8 +255,11 @@ def write_qa_report(run_dir, run_name, meta, gates=None):
                     lines.append(f"| {h['id']} | {h['drive_bearing_deg']:.0f} deg | {h['uturn_lat_lon'][0]:.6f}, {h['uturn_lat_lon'][1]:.6f} | "
                                  f"{', '.join(f'{v:.6f}' for v in h.get('bridge_lat_lon', [])) or '-'} | {h['osm_road_rms_m']} m |")
                 lines.append("")
-                lines.append("Check which bridge position matches the real bridge (paste it into Google Maps), then write "
-                             "`{\"hypothesis\": N}` to `<session>/geo_anchor.json`.")
+                lines.append("These candidates assume the U-turn used a crossover that OSM has mapped. OSM is often "
+                             "incomplete (LESSONS #35), so treat them as unverified. Paste each bridge position into Google "
+                             "Maps; only if one lands on the real bridge, write `{\"hypothesis\": N}` to "
+                             "`<session>/geo_anchor.json`. Otherwise give the bridge's own coordinates "
+                             "(`landmark`, `lat`, `lon`, `drive_bearing_deg`).")
     lines += ["", "## 5. CARLA package", f"- `{run_name}_CARLA_Package.zip` -> see docs/OUTDOOR_GAME_MAP.md#importing-into-carla", ""]
     p = os.path.join(run_dir, "QA_REPORT.md")
     with open(p, "w", encoding="utf-8") as f:
